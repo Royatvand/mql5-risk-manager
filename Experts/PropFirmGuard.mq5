@@ -517,9 +517,7 @@ bool OrderRisk(double &risk, double &pnlAtSL)
 {
    risk = 0;
    pnlAtSL = 0;
-   ulong ticket = OrderGetTicket(0); // Order properties are selected by OrderGetTicket(index); caller reselects below.
-   if(ticket == 0) return false;
-
+   // Caller must select the order with OrderGetTicket(index) before calling this helper.
    ENUM_ORDER_TYPE orderType = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
    ENUM_ORDER_TYPE calcType;
    if(orderType == ORDER_TYPE_BUY_LIMIT || orderType == ORDER_TYPE_BUY_STOP || orderType == ORDER_TYPE_BUY_STOP_LIMIT)
