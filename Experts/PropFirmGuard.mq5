@@ -1134,7 +1134,7 @@ double GetATRForSymbol(string sym)
       if(CopyBuffer(handle, 0, 1, 1, buffer) == 1) value = buffer[0];
       if(temporary) IndicatorRelease(handle);
    }
-   if(value <= 0)
+   if(value <= 0 || !MathIsValidNumber(value))
    {
       double point = SymbolInfoDouble(sym, SYMBOL_POINT);
       double price = SymbolInfoDouble(sym, SYMBOL_BID);
@@ -1157,7 +1157,11 @@ double MinStopDist(string sym)
 
 bool SetFillingFor(string sym)
 {
-   if(sym == "" || !SymbolSelect(sym, true)) return false;
+   if(sym == "" || !SymbolSelect(sym, true))
+   {
+      Print("PropFirmGuard: cannot select symbol for trade management: ", sym);
+      return false;
+   }
    // Let the standard library choose a mode supported by this symbol/execution type.
    if(!trade.SetTypeFillingBySymbol(sym))
    {
