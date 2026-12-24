@@ -495,6 +495,12 @@ void CalcRisk()
    {
       ulong t = PositionGetTicket(i);
       if(t == 0 || !PositionSelectByTicket(t)) continue;
+      if(PositionGetDouble(POSITION_SL) <= 0)
+      {
+         c_noSL++;
+         c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+         continue;
+      }
       double pnl; double r = PosRisk(pnl);
       c_totalRisk += r;
       c_slPnl += pnl;
@@ -514,14 +520,20 @@ void EnforceRisk()
          if(t == 0 || !PositionSelectByTicket(t)) continue;
          if(PositionGetDouble(POSITION_SL) <= 0)
          {
-            trade.PositionClose(t);
+            bool closed = trade.PositionClose(t);
+            uint closeCode = trade.ResultRetcode();
+            if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
+               Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
             if(s_alerts) Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
             continue;
          }
          double pnl; double r = PosRisk(pnl);
          if(r > lim + 0.01)
          {
-            trade.PositionClose(t);
+            bool closed = trade.PositionClose(t);
+            uint closeCode = trade.ResultRetcode();
+            if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
+               Alert("PropFirmGuard: ریسک این معامله از حد مجاز هر معامله بیشتر بود و بسته شد.");
             if(s_alerts) Alert("PropFirmGuard: ریسک این معامله از حد مجاز هر معامله بیشتر بود و بسته شد.");
          }
       }
@@ -544,7 +556,10 @@ void EnforceRisk()
             if((PositionGetDouble(POSITION_SL) <= 0 || r > 0) && tm >= bt){ best = t; bt = tm; }
          }
          if(best == 0) break;
-         trade.PositionClose(best);
+         bool closed = trade.PositionClose(best);
+         uint closeCode = trade.ResultRetcode();
+         if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
+            Alert("PropFirmGuard: ریسک شناور از حد مجاز بیشتر شد، جدیدترین معامله بسته شد.");
          if(s_alerts) Alert("PropFirmGuard: ریسک شناور از حد مجاز بیشتر شد، جدیدترین معامله بسته شد.");
          CalcRisk();
       }
