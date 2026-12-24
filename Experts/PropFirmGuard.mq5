@@ -462,7 +462,11 @@ void CloseEverything()
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t > 0) trade.PositionClose(t);
+      if(t > 0 && PositionSelectByTicket(t))
+      {
+         SetFillingFor(PositionGetString(POSITION_SYMBOL));
+         trade.PositionClose(t);
+      }
    }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
@@ -520,6 +524,7 @@ void EnforceRisk()
          if(t == 0 || !PositionSelectByTicket(t)) continue;
          if(PositionGetDouble(POSITION_SL) <= 0)
          {
+            SetFillingFor(PositionGetString(POSITION_SYMBOL));
             bool closed = trade.PositionClose(t);
             uint closeCode = trade.ResultRetcode();
             if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
@@ -529,6 +534,7 @@ void EnforceRisk()
          double pnl; double r = PosRisk(pnl);
          if(r > lim + 0.01)
          {
+            SetFillingFor(PositionGetString(POSITION_SYMBOL));
             bool closed = trade.PositionClose(t);
             uint closeCode = trade.ResultRetcode();
             if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
@@ -554,6 +560,7 @@ void EnforceRisk()
             if((PositionGetDouble(POSITION_SL) <= 0 || r > 0) && tm >= bt){ best = t; bt = tm; }
          }
          if(best == 0) break;
+         if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
          bool closed = trade.PositionClose(best);
          uint closeCode = trade.ResultRetcode();
          if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
