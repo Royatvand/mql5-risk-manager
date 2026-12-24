@@ -412,10 +412,11 @@ string NormNum(string s)
 }
 
 //--- بالانس ابتدای روز از روی تاریخچه (برای وقتی که اکسپرت وسط روز یا روی حساب فعال وصل می‌شود)
-double BalAtDayStart(datetime ds)
+bool BalAtDayStart(datetime ds, double &balAtStart)
 {
+   balAtStart = 0;
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
-   if(!HistorySelect(ds, TimeCurrent() + 86400)) return bal;
+   if(!HistorySelect(ds, TimeCurrent())) return false;
    double sum = 0;
    int n = HistoryDealsTotal();
    for(int i = 0; i < n; i++)
@@ -425,7 +426,8 @@ double BalAtDayStart(datetime ds)
       sum += HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION)
            + HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
    }
-   return bal - sum;
+   balAtStart = bal - sum;
+   return MathIsValidNumber(balAtStart) && balAtStart > 0;
 }
 
 datetime DayStart(datetime now)
@@ -489,17 +491,26 @@ void CloseEverything()
 //| ریسک شناور: زیان در صورت خوردن حد ضرر (از قیمت ورود تا SL)       |
 //+------------------------------------------------------------------+
 // پوزیشن باید قبلاً انتخاب شده باشد. خروجی: ریسک (مثبت) یا 0 اگر SL ندارد
-double PosRisk(double &pnlAtSL)
+bool PosRisk(double &risk, double &pnlAtSL)
 {
+   risk = 0;
    pnlAtSL = 0;
    double sl = PositionGetDouble(POSITION_SL);
-   if(sl <= 0) return 0;
+   string sym = PositionGetString(POSITION_SYMBOL);
+   double volume = PositionGetDouble(POSITION_VOLUME);
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   if(sl <= 0 || sym == "" || volume <= 0 || openPrice <= 0) return false;
+
    ENUM_ORDER_TYPE ot = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double p = 0;
-   if(!OrderCalcProfit(ot, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME),
-                       PositionGetDouble(POSITION_PRICE_OPEN), sl, p)) return 0;
-   pnlAtSL = p;
-   return (p < 0) ? -p : 0;
+   ResetLastError();
+   if(!OrderCalcProfit(ot, sym, volume, openPrice, sl, p) || !MathIsValidNumber(p)) return false;
+
+   // OrderCalcProfit excludes carrying costs; include the currently accrued swap.
+   pnlAtSL = p + PositionGetDouble(POSITION_SWAP);
+   if(!MathIsValidNumber(pnlAtSL)) return false;
+   risk = MathMax(0.0, -pnlAtSL);
+   return true;
 }
 
 void CalcRisk()
@@ -509,15 +520,16 @@ void CalcRisk()
    {
       ulong t = PositionGetTicket(i);
       if(t == 0 || !PositionSelectByTicket(t)) continue;
-      if(PositionGetDouble(POSITION_SL) <= 0)
+      double risk = 0, pnlAtSL = 0;
+      if(!PosRisk(risk, pnlAtSL))
       {
+         // Missing SL and failed risk calculations are both unknown exposure, never zero risk.
          c_noSL++;
          c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
          continue;
       }
-      double pnl; double r = PosRisk(pnl);
-      c_totalRisk += r;
-      c_slPnl += pnl;
+      c_totalRisk += risk;
+      c_slPnl += pnlAtSL;
    }
 }
 
@@ -541,8 +553,9 @@ void EnforceRisk()
                Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
             continue;
          }
-         double pnl; double r = PosRisk(pnl);
-         if(r > lim + 0.01)
+         double risk = 0, pnlAtSL = 0;
+         bool riskKnown = PosRisk(risk, pnlAtSL);
+         if(!riskKnown || risk > lim + 0.01)
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
             bool closed = trade.PositionClose(t);
@@ -565,9 +578,10 @@ void EnforceRisk()
          {
             ulong t = PositionGetTicket(i);
             if(t == 0 || !PositionSelectByTicket(t)) continue;
-            double pnl; double r = PosRisk(pnl);
+            double risk = 0, pnlAtSL = 0;
+            bool riskKnown = PosRisk(risk, pnlAtSL);
             datetime tm = (datetime)PositionGetInteger(POSITION_TIME);
-            if((PositionGetDouble(POSITION_SL) <= 0 || r > 0) && tm >= bt){ best = t; bt = tm; }
+            if((!riskKnown || risk > 0) && tm >= bt){ best = t; bt = tm; }
          }
          if(best == 0) break;
          if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
@@ -908,7 +922,7 @@ void DrawStatus()
    else if(dEn) rRatio = 1;
    else rOn = false;
    string rtxt = Money(c_totalRisk, 2) + (riskLimit > 0 ? " / " + Money(riskLimit, 2) : " (" + DoubleToString(c_totalRisk / s_account * 100.0, 2) + "%)");
-   if(c_noSL > 0) rtxt += "   بدون SL: " + IntegerToString(c_noSL);
+   if(c_noSL > 0) rtxt += "   بدون SL/ریسک نامشخص: " + IntegerToString(c_noSL);
    Card("cr", 312, "ریسک شناور", rtxt,
         PositionsTotal() > 0 ? DoubleToString(rRatio * 100, 0) + "%" : "-",
         rOn ? rRatio : -1, c_noSL > 0 ? cWarn : RatioColor(rRatio), riskLimit > 0);
@@ -989,16 +1003,16 @@ double GetATR(){ return GetATRForSymbol(_Symbol); }
 double MinStopDist(string sym)
 {
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   double lv = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
-   return (MathMax(lv, 2.0) + 1.0) * pt;
+   if(pt <= 0) return 0;
+   double stops = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   double freeze = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL);
+   return (MathMax(MathMax(stops, freeze), 2.0) + 1.0) * pt;
 }
 
 void SetFillingFor(string sym)
 {
-   long fm = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
-   if((fm & SYMBOL_FILLING_FOK) != 0)      trade.SetTypeFilling(ORDER_FILLING_FOK);
-   else if((fm & SYMBOL_FILLING_IOC) != 0) trade.SetTypeFilling(ORDER_FILLING_IOC);
-   else                                    trade.SetTypeFilling(ORDER_FILLING_RETURN);
+   // Let the standard library choose a mode supported by this symbol/execution type.
+   trade.SetTypeFillingBySymbol(sym);
 }
 
 //--- بررسی قوانین پراپ برای یک ریسک جدید (رشته خالی = مشکلی نیست)
@@ -1006,7 +1020,8 @@ string RuleCheck(double risk)
 {
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
    if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
-   if((s_mfloat > 0 || s_mtrade > 0) && c_noSL > 0) return "ابتدا برای تمام معاملات باز حد ضرر تعیین کن؛ ریسک معاملات بدون SL نامحدود است";
+   if((s_mfloat > 0 || s_mtrade > 0 || s_daily > 0 || s_max > 0) && c_noSL > 0)
+      return "ریسک حداقل یک معامله نامشخص است؛ SL را بررسی کن یا معامله را ببند";
    if(s_mfloat > 0 && c_totalRisk + risk > s_account * s_mfloat / 100.0 + 0.01) return "ریسک شناور از حد مجاز می‌گذرد";
    if(s_daily > 0)
    {
@@ -1027,8 +1042,8 @@ void PlanCalc()
    g_pl_bad = ""; g_pl_rule = "";
    ENUM_ORDER_TYPE ot = g_pl_dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double p1 = 0, p2 = 0;
-   bool ok1 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_sl, p1);
-   bool ok2 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_tp, p2);
+   bool ok1 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_sl, p1) && MathIsValidNumber(p1);
+   bool ok2 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_tp, p2) && MathIsValidNumber(p2);
    g_pl_loss1 = ok1 ? -p1 : 0;
    g_pl_prof1 = ok2 ? p2 : 0;
    g_pl_base  = s_rbase ? s_account : AccountInfoDouble(ACCOUNT_BALANCE);
@@ -1758,6 +1773,7 @@ void Update()
 
    //--- ریست روزانه
    datetime ds = DayStart(now);
+   bool baselineFailed = false;
    if(ds != g_dayKey)
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
@@ -1765,7 +1781,13 @@ void Update()
       if(running && g_recovering)
       {
          // EA was offline across reset: reconstruct balance baseline from deal history.
-         base = BalAtDayStart(ds);
+         if(!BalAtDayStart(ds, base))
+         {
+            baselineFailed = true;
+            base = (s_daily > 0) ? c_eq + s_account * s_daily / 100.0 : c_bal;
+            if(s_daily > 0 && g_blocked == 0) g_blocked = 1; // Fail closed: do not erase today's loss on history errors.
+            if(s_alerts) Alert("PropFirmGuard: تاریخچه معاملات برای محاسبه مبنای روز در دسترس نیست؛ معاملات تا ریست بعدی مسدود شدند.");
+         }
          if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds)
             base = MathMax(base, GVGet("dayEq", base));
       }
@@ -1776,14 +1798,20 @@ void Update()
       }
       else
       {
-         base = BalAtDayStart(ds);
+         if(!BalAtDayStart(ds, base))
+         {
+            baselineFailed = true;
+            base = (s_daily > 0) ? c_eq + s_account * s_daily / 100.0 : c_bal;
+            if(s_daily > 0 && g_blocked == 0) g_blocked = 1;
+            if(s_alerts) Alert("PropFirmGuard: تاریخچه معاملات برای محاسبه مبنای روز در دسترس نیست؛ معاملات تا ریست بعدی مسدود شدند.");
+         }
          if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds) base = MathMax(base, GVGet("dayEq", base));
       }
       g_fresh = false;
       g_dayKey = ds;
       g_dayRef = base;
       g_warnDaily = false;
-      if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
+      if(running && g_blocked == 1 && s_unblock && !baselineFailed) g_blocked = 0;
       SaveState();
    }
    g_recovering = false;
@@ -1893,7 +1921,8 @@ int OnInit()
    {
       ResetChallenge();
       // اولین اتصال: مبنا = بالانس ابتدای امروز تا معاملات امروز هم حساب شوند
-      g_startBalance = BalAtDayStart(DayStart(TimeCurrent()));
+      double firstDayBase = 0;
+      if(BalAtDayStart(DayStart(TimeCurrent()), firstDayBase)) g_startBalance = firstDayBase;
       s_account = g_startBalance;
       g_fresh = false;
       SaveState();
@@ -1908,6 +1937,7 @@ int OnInit()
    if(g_theme > 0) ApplyChart();
    g_page = 0;
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, true);
+   trade.SetAsyncMode(false);
    EventSetTimer(1);
    Update();
    return INIT_SUCCEEDED;
