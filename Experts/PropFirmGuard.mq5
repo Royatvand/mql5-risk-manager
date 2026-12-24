@@ -1746,7 +1746,11 @@ void ActTR()
    if(TrOn(g_sel)){ GlobalVariableDel(P + TrKey(g_sel)); Msg("تریلینگ خاموش شد"); return; }
    double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL);
    double d = sl > 0 ? MathAbs(open - sl) : GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
-   if(d <= 0) d = GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
+   if(d <= 0 || !MathIsValidNumber(d))
+   {
+      Msg("ATR برای این نماد آماده نیست؛ چند لحظه بعد دوباره تلاش کن");
+      return;
+   }
    GVSet(TrKey(g_sel), d);
    Msg("تریلینگ روشن شد");
 }
@@ -1756,13 +1760,15 @@ void ActClose(ulong t)
    if(!SetFillingFor(PositionGetString(POSITION_SYMBOL))){ Msg("نوع اجرای سفارش برای این نماد قابل تشخیص نیست"); return; }
    bool sent = trade.PositionClose(t);
    uint rc = trade.ResultRetcode();
-   if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL)) Msg("معامله بسته شد");
+   if(sent && rc == TRADE_RETCODE_DONE) Msg("معامله بسته شد");
+   else if(sent && rc == TRADE_RETCODE_DONE_PARTIAL) Msg("بخشی از معامله بسته شد؛ وضعیت پوزیشن را بررسی کن");
    else Msg("خطا: " + trade.ResultRetcodeDescription());
 }
 
 //--- تریلینگ: فاصله ثابت از قیمت، فقط در جهت سود
 void TrailTick()
 {
+   static datetime lastErrorLog = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
@@ -1770,20 +1776,36 @@ void TrailTick()
       string sym = PositionGetString(POSITION_SYMBOL);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double d = GVGet(TrKey(t), 0);
-      if(d <= 0) continue;
+      if(d <= 0 || !MathIsValidNumber(d)) continue;
       double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+      if(bid <= 0 || ask <= 0) continue;
       int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       double minD = MinStopDist(sym), step = d * 0.1;
+      double nextSL = 0;
+      bool shouldModify = false;
       if(buy)
       {
-         double nsl = NormalizeDouble(bid - d, dg);
-         if(nsl > sl + step && bid - nsl >= minD) trade.PositionModify(t, nsl, tp);
+         nextSL = NormalizeDouble(bid - d, dg);
+         shouldModify = (nextSL > sl + step && bid - nextSL >= minD);
       }
       else
       {
-         double nsl = NormalizeDouble(ask + d, dg);
-         if((sl <= 0 || nsl < sl - step) && nsl - ask >= minD) trade.PositionModify(t, nsl, tp);
+         nextSL = NormalizeDouble(ask + d, dg);
+         shouldModify = ((sl <= 0 || nextSL < sl - step) && nextSL - ask >= minD);
+      }
+      if(!shouldModify) continue;
+
+      bool sent = trade.PositionModify(t, nextSL, tp);
+      uint rc = trade.ResultRetcode();
+      if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_NO_CHANGES))
+      {
+         datetime now = TimeCurrent();
+         if(now - lastErrorLog >= 60)
+         {
+            Print("PropFirmGuard: trailing modify failed for position ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            lastErrorLog = now;
+         }
       }
    }
 }
