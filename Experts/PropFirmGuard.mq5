@@ -594,6 +594,45 @@ void EnforceRisk()
    // Auto Close controls liquidation only. RuleCheck still blocks unsafe new entries when it is off.
    if(!s_auto) return;
 
+   // Reconcile contingent exposure before checking the configured risk caps.
+   CalcRisk();
+
+   // A pending order without a computable SL can activate later with unbounded exposure.
+   if(s_daily > 0 || s_max > 0)
+   {
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+      {
+         ulong t = OrderGetTicket(i);
+         if(t == 0) continue;
+         double risk = 0, pnlAtSL = 0;
+         if(!OrderRisk(risk, pnlAtSL))
+         {
+            bool deleted = trade.OrderDelete(t);
+            uint rc = trade.ResultRetcode();
+            if(!deleted || rc != TRADE_RETCODE_DONE)
+               Print("PropFirmGuard: failed to delete pending order without computable risk ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: سفارش معلق بدون ریسک قابل محاسبه حذف شد.");
+         }
+      }
+      CalcRisk();
+
+      double projectedEquity = c_bal + c_slPnl;
+      bool totalProjectedBreach = (s_max > 0 && projectedEquity <= c_floor);
+      bool dailyProjectedBreach = (s_daily > 0 && g_dayRef - projectedEquity >= c_dailyLimit);
+      if(totalProjectedBreach || dailyProjectedBreach)
+      {
+         g_blocked = totalProjectedBreach ? 2 : 1;
+         SaveState();
+         if(s_alerts)
+            Alert(totalProjectedBreach
+                  ? "PropFirmGuard: ریسک تا حد ضررهای فعلی از حد افت کل عبور می‌کند؛ همه معاملات بسته می‌شوند."
+                  : "PropFirmGuard: ریسک تا حد ضررهای فعلی از حد زیان روزانه عبور می‌کند؛ همه معاملات بسته می‌شوند.");
+         CloseEverything();
+         return;
+      }
+   }
+
    //--- حداکثر ریسک هر پوزیشن/سفارش
    if(s_mtrade > 0)
    {
@@ -1525,7 +1564,10 @@ void PlaceOrder()
 {
    if(!g_pl_on) return;
    CalcRisk();
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick) || tick.ask <= 0 || tick.bid <= 0)
+   { Msg("قیمت لحظه‌ای نماد در دسترس نیست"); return; }
+   double ask = tick.ask, bid = tick.bid;
    if(!g_pl_pend)
    {
       double liveEntry = g_pl_dir > 0 ? ask : bid;
@@ -1944,8 +1986,9 @@ void Update()
    c_floor = s_account * (1.0 - s_max / 100.0);
    if(s_trailing)
    {
-      c_floor = g_peak - s_account * s_max / 100.0;
-      if(c_floor > s_account) c_floor = s_account;
+      double initialFloor = s_account * (1.0 - s_max / 100.0);
+      // A trailing floor may ratchet upward, but must never move downward below the initial floor.
+      c_floor = MathMax(initialFloor, MathMin(s_account, g_peak - s_account * s_max / 100.0));
    }
    double totalLeft = tEn ? c_eq - c_floor : 1e12;
    c_ddUsed  = MathMax(0.0, top - c_eq);
@@ -1992,7 +2035,7 @@ void Update()
       if(PositionsTotal() > 0 || OrdersTotal() > 0) CloseEverything();
 
    //--- ریسک شناور
-   if(g_blocked == 0) EnforceRisk();
+   if(g_blocked == 0 || (g_blocked == 3 && !s_stop)) EnforceRisk();
    CalcRisk();
 
    //--- هشدارها
@@ -2053,6 +2096,7 @@ int OnInit()
    g_page = 0;
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, true);
    trade.SetAsyncMode(false);
+   trade.SetDeviationInPoints(30);
    EventSetTimer(1);
    Update();
    return INIT_SUCCEEDED;
