@@ -108,7 +108,7 @@ ulong    g_sel = 0;
 
 //--- مقادیر محاسبه‌شده
 double c_bal, c_eq, c_dailyLimit, c_dailyLoss, c_dailyLeft, c_floor, c_ddUsed, c_ddLimit, c_ddRatio;
-double c_target, c_profit, c_pRatio, c_totalRisk, c_slPnl;
+double c_target, c_profit, c_pRatio, c_totalRisk, c_slPnl, c_maxTradeRisk;
 int    c_noSL, c_tdays, c_elapsed;
 string c_cur;
 
@@ -557,7 +557,7 @@ bool OrderRisk(double &risk, double &pnlAtSL)
 
 void CalcRisk()
 {
-   c_totalRisk = 0; c_slPnl = 0; c_noSL = 0;
+   c_totalRisk = 0; c_slPnl = 0; c_maxTradeRisk = 0; c_noSL = 0;
    for(int i = 0; i < PositionsTotal(); i++)
    {
       ulong t = PositionGetTicket(i);
@@ -571,6 +571,7 @@ void CalcRisk()
          continue;
       }
       c_totalRisk += risk;
+      c_maxTradeRisk = MathMax(c_maxTradeRisk, risk);
       c_slPnl += pnlAtSL;
    }
 
@@ -586,6 +587,7 @@ void CalcRisk()
          continue;
       }
       c_totalRisk += risk;
+      c_maxTradeRisk = MathMax(c_maxTradeRisk, risk);
       c_slPnl += pnlAtSL;
    }
 }
@@ -1193,7 +1195,12 @@ bool SetFillingFor(string sym)
 string RuleCheck(double risk)
 {
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
-   if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
+   if(s_mtrade > 0)
+   {
+      double tradeLimit = s_account * s_mtrade / 100.0;
+      if(risk > tradeLimit + 0.01 || c_maxTradeRisk > tradeLimit + 0.01)
+         return "ریسک یکی از معاملات یا سفارش‌های موجود از حد هر معامله بیشتر است";
+   }
    if((s_mfloat > 0 || s_mtrade > 0 || s_daily > 0 || s_max > 0) && c_noSL > 0)
       return "ریسک حداقل یک معامله نامشخص است؛ SL را بررسی کن یا معامله را ببند";
    if(s_mfloat > 0 && c_totalRisk + risk > s_account * s_mfloat / 100.0 + 0.01) return "ریسک شناور از حد مجاز می‌گذرد";
