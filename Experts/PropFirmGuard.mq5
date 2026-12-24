@@ -65,7 +65,7 @@ bool   g_light = false;
 //--- اعلان زودهنگام توابع ذخیره (چون در بخش‌های بعدی تعریف می‌شوند)
 double GVGet(string n, double def);
 void   GVSet(string n, double v);
-void   SetFillingFor(string sym);
+bool   SetFillingFor(string sym);
 
 ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGROUND, CHART_COLOR_GRID,
    CHART_COLOR_CHART_UP, CHART_COLOR_CHART_DOWN, CHART_COLOR_CHART_LINE, CHART_COLOR_CANDLE_BULL,
@@ -476,7 +476,8 @@ void CloseEverything()
       ulong t = PositionGetTicket(i);
       if(t > 0 && PositionSelectByTicket(t))
       {
-         SetFillingFor(PositionGetString(POSITION_SYMBOL));
+         string sym = PositionGetString(POSITION_SYMBOL);
+         if(!SetFillingFor(sym)) continue;
          bool sent = trade.PositionClose(t);
          uint rc = trade.ResultRetcode();
          if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
@@ -646,7 +647,7 @@ void EnforceRisk()
          if(!riskKnown || risk > lim + 0.01)
          {
             string sym = PositionGetString(POSITION_SYMBOL);
-            SetFillingFor(sym);
+            if(!SetFillingFor(sym)) continue;
             bool closed = trade.PositionClose(t);
             uint rc = trade.ResultRetcode();
             if(!closed || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
@@ -706,7 +707,8 @@ void EnforceRisk()
          bool actionOk = false;
          if(bestPos > 0 && PositionSelectByTicket(bestPos))
          {
-            SetFillingFor(PositionGetString(POSITION_SYMBOL));
+            string sym = PositionGetString(POSITION_SYMBOL);
+            if(!SetFillingFor(sym)) break;
             bool sent = trade.PositionClose(bestPos);
             uint rc = trade.ResultRetcode();
             actionOk = sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL);
@@ -1153,10 +1155,16 @@ double MinStopDist(string sym)
    return (MathMax(MathMax(stops, freeze), 2.0) + 1.0) * pt;
 }
 
-void SetFillingFor(string sym)
+bool SetFillingFor(string sym)
 {
+   if(sym == "" || !SymbolSelect(sym, true)) return false;
    // Let the standard library choose a mode supported by this symbol/execution type.
-   trade.SetTypeFillingBySymbol(sym);
+   if(!trade.SetTypeFillingBySymbol(sym))
+   {
+      Print("PropFirmGuard: cannot determine a supported filling mode for ", sym);
+      return false;
+   }
+   return true;
 }
 
 //--- بررسی قوانین پراپ برای یک ریسک جدید (رشته خالی = مشکلی نیست)
@@ -1584,7 +1592,7 @@ void PlaceOrder()
    PlanCalc();
    if(g_pl_bad != ""){ Msg(g_pl_bad); return; }
    if(g_pl_rule != ""){ Msg("رد شد: " + g_pl_rule); return; }
-   SetFillingFor(_Symbol);
+   if(!SetFillingFor(_Symbol)){ Msg("نوع اجرای سفارش برای این نماد قابل تشخیص نیست"); return; }
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(30);
    double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
@@ -1663,7 +1671,7 @@ bool ClosePct(ulong ticket, double pct)
    double vol = PositionGetDouble(POSITION_VOLUME);
    if(pct >= 100.0 - 1e-8)
    {
-      SetFillingFor(sym);
+      if(!SetFillingFor(sym)) return false;
       bool sentFull = trade.PositionClose(ticket);
       uint fullCode = trade.ResultRetcode();
       if(sentFull && (fullCode == TRADE_RETCODE_DONE || fullCode == TRADE_RETCODE_DONE_PARTIAL)) return true;
@@ -1676,7 +1684,7 @@ bool ClosePct(ulong ticket, double pct)
    for(; digits <= 8; digits++) if(MathAbs(st - NormalizeDouble(st, digits)) <= 1e-10) break;
    double cv = NormalizeDouble(MathFloor(vol * pct / 100.0 / st + 1e-9) * st, MathMin(digits, 8));
    if(cv < mn - 1e-12 || vol - cv < mn - 1e-12){ Msg("حجم برای بستن بخشی کافی نیست"); return false; }
-   SetFillingFor(sym);
+   if(!SetFillingFor(sym)) return false;
    bool hedging = (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING);
    bool sent = false;
    if(hedging) sent = trade.PositionClosePartial(ticket, cv);
@@ -1741,7 +1749,7 @@ void ActTR()
 void ActClose(ulong t)
 {
    if(!PositionSelectByTicket(t)) return;
-   SetFillingFor(PositionGetString(POSITION_SYMBOL));
+   if(!SetFillingFor(PositionGetString(POSITION_SYMBOL))){ Msg("نوع اجرای سفارش برای این نماد قابل تشخیص نیست"); return; }
    bool sent = trade.PositionClose(t);
    uint rc = trade.ResultRetcode();
    if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL)) Msg("معامله بسته شد");
