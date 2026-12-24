@@ -477,20 +477,29 @@ void CloseEverything()
       if(t > 0 && PositionSelectByTicket(t))
       {
          SetFillingFor(PositionGetString(POSITION_SYMBOL));
-         trade.PositionClose(t);
+         bool sent = trade.PositionClose(t);
+         uint rc = trade.ResultRetcode();
+         if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
+            Print("PropFirmGuard: failed to close position ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
       }
    }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong t = OrderGetTicket(i);
-      if(t > 0) trade.OrderDelete(t);
+      if(t > 0)
+      {
+         bool sent = trade.OrderDelete(t);
+         uint rc = trade.ResultRetcode();
+         if(!sent || rc != TRADE_RETCODE_DONE)
+            Print("PropFirmGuard: failed to delete pending order ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+      }
    }
 }
 
 //+------------------------------------------------------------------+
 //| ریسک شناور: زیان در صورت خوردن حد ضرر (از قیمت ورود تا SL)       |
 //+------------------------------------------------------------------+
-// پوزیشن باید قبلاً انتخاب شده باشد. خروجی: ریسک (مثبت) یا 0 اگر SL ندارد
+// پوزیشن باید قبلاً انتخاب شده باشد. خروجی false یعنی ریسک قابل محاسبه/نامشخص است.
 bool PosRisk(double &risk, double &pnlAtSL)
 {
    risk = 0;
@@ -1009,7 +1018,7 @@ void DrawStatus()
    string rtxt = Money(c_totalRisk, 2) + (riskLimit > 0 ? " / " + Money(riskLimit, 2) : " (" + DoubleToString(c_totalRisk / s_account * 100.0, 2) + "%)");
    if(c_noSL > 0) rtxt += "   بدون SL/ریسک نامشخص: " + IntegerToString(c_noSL);
    Card("cr", 312, "ریسک باز (پوزیشن + سفارش)", rtxt,
-        PositionsTotal() > 0 ? DoubleToString(rRatio * 100, 0) + "%" : "-",
+        (PositionsTotal() > 0 || OrdersTotal() > 0) ? DoubleToString(rRatio * 100, 0) + "%" : "-",
         rOn ? rRatio : -1, c_noSL > 0 ? cWarn : RatioColor(rRatio), riskLimit > 0);
 
    //--- کاشی‌های زمان
@@ -1022,12 +1031,16 @@ void DrawStatus()
 
    //--- کاشی‌های حد: باقی‌مانده امروز، حداقل اکوییتی، بدترین حالت
    string wtxt = "-"; color wc = COL_MUTED;
-   if(PositionsTotal() > 0)
+   if(PositionsTotal() > 0 || OrdersTotal() > 0)
    {
-      double worstEq = c_bal + c_slPnl;
-      double worstLoss = MathMax(0.0, g_dayRef - worstEq);
-      wtxt = Money(worstLoss, 2);
-      wc = (dEn && worstLoss >= c_dailyLimit) ? cDown : ((dEn && worstLoss / c_dailyLimit >= s_warn / 100.0) ? cWarn : cUp);
+      if(c_noSL > 0){ wtxt = "نامشخص"; wc = cWarn; }
+      else
+      {
+         double worstEq = c_bal + c_slPnl;
+         double worstLoss = MathMax(0.0, g_dayRef - worstEq);
+         wtxt = Money(worstLoss, 2);
+         wc = (dEn && worstLoss >= c_dailyLimit) ? cDown : ((dEn && worstLoss / c_dailyLimit >= s_warn / 100.0) ? cWarn : cUp);
+      }
    }
    Tile("e1", 12 + 2 * (t3 + 8), 426, t3, 44, "باقی‌مانده امروز", dEn ? Money(MathMax(0.0, c_dailyLeft), 2) : "-",
         (dEn && c_dailyLeft <= 0) ? cDown : COL_TXT);
@@ -1527,23 +1540,40 @@ void PlaceOrder()
    trade.SetDeviationInPoints(30);
    double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
    bool ok = false;
+   double minD = MinStopDist(_Symbol);
+   if(minD <= 0 || bid <= 0 || ask <= 0){ Msg("اطلاعات قیمت/محدودیت نماد در دسترس نیست"); return; }
+   sl = NormalizeDouble(sl, _Digits);
+   tp = NormalizeDouble(tp, _Digits);
+   e  = NormalizeDouble(e, _Digits);
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0, sl, tp, "PFG");
-      else             ok = trade.Sell(lots, _Symbol, 0, sl, tp, "PFG");
+      // Re-check stop distances against the live quote, not the quote used when the plan was drawn.
+      if(g_pl_dir > 0)
+      {
+         if(sl >= bid || bid - sl < minD){ Msg("حد ضرر Buy با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         if(tp <= bid || tp - bid < minD){ Msg("حد سود Buy با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         ok = trade.Buy(lots, _Symbol, 0, sl, tp, "PFG");
+      }
+      else
+      {
+         if(sl <= ask || sl - ask < minD){ Msg("حد ضرر Sell با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         if(tp >= ask || ask - tp < minD){ Msg("حد سود Sell با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         ok = trade.Sell(lots, _Symbol, 0, sl, tp, "PFG");
+      }
    }
    else
    {
-      double minD = MinStopDist(_Symbol);
       if(g_pl_dir > 0)
       {
          if(MathAbs(e - ask) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
+         if(sl >= e || e - sl < minD || tp <= e || tp - e < minD){ Msg("فاصله SL/TP سفارش Buy معتبر نیست"); return; }
          ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG")
                         : trade.BuyStop(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG");
       }
       else
       {
          if(MathAbs(e - bid) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
+         if(sl <= e || sl - e < minD || tp >= e || e - tp < minD){ Msg("فاصله SL/TP سفارش Sell معتبر نیست"); return; }
          ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG")
                         : trade.SellStop(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG");
       }
@@ -1946,7 +1976,7 @@ void Update()
          if(s_alerts) Alert("PropFirmGuard: حد زیان روزانه نقض شد!");
       }
    }
-   if(g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
+   if(g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0 && OrdersTotal() == 0)
    {
       g_blocked = 3; SaveState();
       if(s_alerts) Alert("PropFirmGuard: تبریک! تارگت سود و حداقل روز معاملاتی کامل شد.");
@@ -1972,9 +2002,9 @@ void Update()
       { g_warnDaily = true; Alert("PropFirmGuard: به ", DoubleToString(s_warn, 0), "% حد زیان روزانه رسیدی!"); }
       if(!g_warnTotal && tEn && c_ddRatio >= s_warn / 100.0)
       { g_warnTotal = true; Alert("PropFirmGuard: به ", DoubleToString(s_warn, 0), "% حد افت کل رسیدی!"); }
-      if(!g_warnRisk && dEn && PositionsTotal() > 0 && c_dailyLeft > 0 && c_totalRisk >= c_dailyLeft)
+      if(!g_warnRisk && dEn && (PositionsTotal() > 0 || OrdersTotal() > 0) && c_dailyLeft > 0 && c_totalRisk >= c_dailyLeft)
       { g_warnRisk = true; Alert("PropFirmGuard: ریسک شناور از زیان روزانه باقی‌مانده بیشتر است!"); }
-      if(PositionsTotal() == 0) g_warnRisk = false;
+      if(PositionsTotal() == 0 && OrdersTotal() == 0) g_warnRisk = false;
    }
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
