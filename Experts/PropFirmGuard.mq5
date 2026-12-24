@@ -1,9 +1,9 @@
 ﻿//+------------------------------------------------------------------+
-//|  PropFirmGuard.mq5  v6.2 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard.mq5  v6.3 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
-#property version   "6.20"
+#property version   "6.30"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
 #include <Trade\Trade.mqh>
@@ -1132,7 +1132,14 @@ double GetATRForSymbol(string sym)
       if(CopyBuffer(handle, 0, 1, 1, buffer) == 1) value = buffer[0];
       if(temporary) IndicatorRelease(handle);
    }
-   if(value <= 0) value = SymbolInfoDouble(sym, SYMBOL_BID) * 0.003;
+   if(value <= 0)
+   {
+      double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+      double price = SymbolInfoDouble(sym, SYMBOL_BID);
+      // A points-based fallback avoids an excessively wide 0.3%-of-price trail on CFDs/crypto.
+      if(point > 0) value = point * 100.0;
+      else if(price > 0) value = price * 0.0005;
+   }
    return value;
 }
 double GetATR(){ return GetATRForSymbol(_Symbol); }
@@ -1650,8 +1657,19 @@ bool TrOn(ulong t){ return GlobalVariableCheck(P + TrKey(t)); }
 bool ClosePct(ulong ticket, double pct)
 {
    if(!PositionSelectByTicket(ticket)) return false;
+   pct = MathMax(0.0, MathMin(100.0, pct));
+   if(pct <= 0) return false;
    string sym = PositionGetString(POSITION_SYMBOL);
    double vol = PositionGetDouble(POSITION_VOLUME);
+   if(pct >= 100.0 - 1e-8)
+   {
+      SetFillingFor(sym);
+      bool sentFull = trade.PositionClose(ticket);
+      uint fullCode = trade.ResultRetcode();
+      if(sentFull && (fullCode == TRADE_RETCODE_DONE || fullCode == TRADE_RETCODE_DONE_PARTIAL)) return true;
+      Msg("خطا: " + trade.ResultRetcodeDescription());
+      return false;
+   }
    double st = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
    if(st <= 0) st = 0.01;
    int digits = 0;
@@ -1701,7 +1719,7 @@ bool MoveToBE(ulong ticket)
    return false;
 }
 
-void ActPartial(){ if(!SelPos()) return; if(ClosePct(g_sel, s_part)) Msg("بخشی از معامله بسته شد"); }
+void ActPartial(){ if(!SelPos()) return; if(ClosePct(g_sel, s_part)) Msg("حجم انتخابی از معامله بسته شد"); }
 void ActBE(){ if(!SelPos()) return; if(MoveToBE(g_sel)) Msg("SL به نقطه ورود رفت"); }
 void ActRF()
 {
