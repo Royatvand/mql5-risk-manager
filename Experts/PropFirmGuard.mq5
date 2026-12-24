@@ -1889,6 +1889,7 @@ void OnDeinit(const int reason)
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, false);
    ClearUI();
    ObjectsDeleteAll(0, PL);
+   RestoreOriginals();
    if(g_atr != INVALID_HANDLE) IndicatorRelease(g_atr);
    ChartRedraw();
 }
