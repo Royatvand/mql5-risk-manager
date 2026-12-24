@@ -101,7 +101,7 @@ double   g_pl_ptsSL = 0, g_pl_ptsTP = 0;
 datetime g_pl_t0 = 0, g_pl_t1 = 0, g_pl_t2 = 0;
 string   g_pl_bad = "", g_pl_rule = "", g_msg = "";
 datetime g_msgT = 0;
-bool     g_fresh = false;
+bool     g_fresh = false, g_recovering = false;
 int      g_atr = INVALID_HANDLE;
 ulong    g_sel = 0;
 
@@ -495,19 +495,7 @@ void CalcRisk()
    {
       ulong t = PositionGetTicket(i);
       if(t == 0 || !PositionSelectByTicket(t)) continue;
-      if(PositionGetDouble(POSITION_SL) <= 0)
-      {
-         c_noSL++;
-         c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
-         continue;
-      }
-      if(PositionGetDouble(POSITION_SL) <= 0)
-          {
-             trade.PositionClose(t);
-             if(s_alerts) Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
-             continue;
-          }
-          double pnl; double r = PosRisk(pnl);
+      double pnl; double r = PosRisk(pnl);
       c_totalRisk += r;
       c_slPnl += pnl;
    }
@@ -524,6 +512,12 @@ void EnforceRisk()
       {
          ulong t = PositionGetTicket(i);
          if(t == 0 || !PositionSelectByTicket(t)) continue;
+         if(PositionGetDouble(POSITION_SL) <= 0)
+         {
+            trade.PositionClose(t);
+            if(s_alerts) Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
+            continue;
+         }
          double pnl; double r = PosRisk(pnl);
          if(r > lim + 0.01)
          {
@@ -1380,6 +1374,7 @@ void PlanDragEnd()
 void PlaceOrder()
 {
    if(!g_pl_on) return;
+   CalcRisk();
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(!g_pl_pend)
    {
@@ -1512,7 +1507,7 @@ void ActTR()
    if(TrOn(g_sel)){ GlobalVariableDel(P + TrKey(g_sel)); Msg("تریلینگ خاموش شد"); return; }
    double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL);
    double d = sl > 0 ? MathAbs(open - sl) : GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
-   if(d <= 0) d = GetATR();
+   if(d <= 0) d = GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
    GVSet(TrKey(g_sel), d);
    Msg("تریلینگ روشن شد");
 }
@@ -1725,7 +1720,14 @@ void Update()
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
       double base;
-      if(running || g_fresh)
+      if(running && g_recovering)
+      {
+         // EA was offline across reset: reconstruct balance baseline from deal history.
+         base = BalAtDayStart(ds);
+         if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds)
+            base = MathMax(base, GVGet("dayEq", base));
+      }
+      else if(running || g_fresh)
       {
          base = s_higher ? MathMax(c_bal, c_eq) : c_bal;
          GVSet("dayEq", MathMax(c_bal, c_eq)); GVSet("dayEqKey", (double)ds);
@@ -1742,6 +1744,7 @@ void Update()
       if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
       SaveState();
    }
+   g_recovering = false;
    if(c_eq > g_peak){ g_peak = c_eq; GVSet("peak", g_peak); }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
@@ -1855,6 +1858,7 @@ int OnInit()
    }
    else LoadState();
    // Keep persisted day key so daily-unblock logic survives terminal restarts.
+   g_recovering = true;
    LoadLayout();
    g_theme = (int)GVGet("theme", 0);
    if(g_theme < 0 || g_theme > 5) g_theme = 0;
