@@ -1709,6 +1709,7 @@ bool ClosePct(ulong ticket, double pct)
    }
    double st = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
    if(st <= 0) st = 0.01;
+   if(mn <= 0) mn = st;
    int digits = 0;
    for(; digits <= 8; digits++) if(MathAbs(st - NormalizeDouble(st, digits)) <= 1e-10) break;
    double cv = NormalizeDouble(MathFloor(vol * pct / 100.0 / st + 1e-9) * st, MathMin(digits, 8));
@@ -1738,6 +1739,11 @@ bool MoveToBE(ulong ticket)
    double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
    int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    double minD = MinStopDist(sym);
+   if(bid <= 0 || ask <= 0 || minD <= 0)
+   {
+      Msg("قیمت یا محدودیت معاملاتی نماد در دسترس نیست");
+      return false;
+   }
    double nsl = NormalizeDouble(open, dg);
    if(buy)
    {
@@ -1809,6 +1815,7 @@ void TrailTick()
       if(bid <= 0 || ask <= 0) continue;
       int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       double minD = MinStopDist(sym), step = d * 0.1;
+      if(minD <= 0) continue;
       double nextSL = 0;
       bool shouldModify = false;
       if(buy)
