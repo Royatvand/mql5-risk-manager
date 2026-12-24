@@ -513,6 +513,40 @@ bool PosRisk(double &risk, double &pnlAtSL)
    return true;
 }
 
+bool OrderRisk(double &risk, double &pnlAtSL)
+{
+   risk = 0;
+   pnlAtSL = 0;
+   ulong ticket = OrderGetTicket(0); // Order properties are selected by OrderGetTicket(index); caller reselects below.
+   if(ticket == 0) return false;
+
+   ENUM_ORDER_TYPE orderType = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   ENUM_ORDER_TYPE calcType;
+   if(orderType == ORDER_TYPE_BUY_LIMIT || orderType == ORDER_TYPE_BUY_STOP || orderType == ORDER_TYPE_BUY_STOP_LIMIT)
+      calcType = ORDER_TYPE_BUY;
+   else if(orderType == ORDER_TYPE_SELL_LIMIT || orderType == ORDER_TYPE_SELL_STOP || orderType == ORDER_TYPE_SELL_STOP_LIMIT)
+      calcType = ORDER_TYPE_SELL;
+   else return false;
+
+   string sym = OrderGetString(ORDER_SYMBOL);
+   double sl = OrderGetDouble(ORDER_SL);
+   double volume = OrderGetDouble(ORDER_VOLUME_CURRENT);
+   double entry = OrderGetDouble(ORDER_PRICE_OPEN);
+   if(orderType == ORDER_TYPE_BUY_STOP_LIMIT || orderType == ORDER_TYPE_SELL_STOP_LIMIT)
+   {
+      double stopLimit = OrderGetDouble(ORDER_PRICE_STOPLIMIT);
+      if(stopLimit > 0) entry = stopLimit;
+   }
+   if(sym == "" || sl <= 0 || volume <= 0 || entry <= 0) return false;
+
+   double p = 0;
+   ResetLastError();
+   if(!OrderCalcProfit(calcType, sym, volume, entry, sl, p) || !MathIsValidNumber(p)) return false;
+   pnlAtSL = p;
+   risk = MathMax(0.0, -pnlAtSL);
+   return true;
+}
+
 void CalcRisk()
 {
    c_totalRisk = 0; c_slPnl = 0; c_noSL = 0;
@@ -531,12 +565,29 @@ void CalcRisk()
       c_totalRisk += risk;
       c_slPnl += pnlAtSL;
    }
+
+   // Pending orders are contingent exposure too; include their SL risk before allowing another entry.
+   for(int i = 0; i < OrdersTotal(); i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0) continue;
+      double risk = 0, pnlAtSL = 0;
+      if(!OrderRisk(risk, pnlAtSL))
+      {
+         c_noSL++;
+         continue;
+      }
+      c_totalRisk += risk;
+      c_slPnl += pnlAtSL;
+   }
 }
 
 void EnforceRisk()
 {
+   // Auto Close controls liquidation only. RuleCheck still blocks unsafe new entries when it is off.
    if(!s_auto) return;
-   //--- حداکثر ریسک هر معامله
+
+   //--- حداکثر ریسک هر پوزیشن/سفارش
    if(s_mtrade > 0)
    {
       double lim = s_account * s_mtrade / 100.0;
@@ -544,51 +595,87 @@ void EnforceRisk()
       {
          ulong t = PositionGetTicket(i);
          if(t == 0 || !PositionSelectByTicket(t)) continue;
-         if(PositionGetDouble(POSITION_SL) <= 0)
-         {
-            SetFillingFor(PositionGetString(POSITION_SYMBOL));
-            bool closed = trade.PositionClose(t);
-            uint closeCode = trade.ResultRetcode();
-            if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
-               Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
-            continue;
-         }
          double risk = 0, pnlAtSL = 0;
          bool riskKnown = PosRisk(risk, pnlAtSL);
          if(!riskKnown || risk > lim + 0.01)
          {
-            SetFillingFor(PositionGetString(POSITION_SYMBOL));
+            string sym = PositionGetString(POSITION_SYMBOL);
+            SetFillingFor(sym);
             bool closed = trade.PositionClose(t);
-            uint closeCode = trade.ResultRetcode();
-            if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
-               Alert("PropFirmGuard: ریسک این معامله از حد مجاز هر معامله بیشتر بود و بسته شد.");
+            uint rc = trade.ResultRetcode();
+            if(!closed || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
+               Print("PropFirmGuard: failed to close position ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: پوزیشن با ریسک نامشخص/بیش از حد مجاز بسته شد.");
+         }
+      }
+
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+      {
+         ulong t = OrderGetTicket(i);
+         if(t == 0) continue;
+         double risk = 0, pnlAtSL = 0;
+         bool riskKnown = OrderRisk(risk, pnlAtSL);
+         if(!riskKnown || risk > lim + 0.01)
+         {
+            bool deleted = trade.OrderDelete(t);
+            uint rc = trade.ResultRetcode();
+            if(!deleted || rc != TRADE_RETCODE_DONE)
+               Print("PropFirmGuard: failed to delete pending order ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: سفارش معلق با ریسک نامشخص/بیش از حد مجاز حذف شد.");
          }
       }
    }
-   //--- حداکثر ریسک شناور کل (جدیدترین معامله‌ها اول بسته می‌شوند)
+
+   //--- حداکثر ریسک کل پوزیشن‌ها و سفارش‌های معلق؛ جدیدترین تعهد ابتدا حذف/بسته می‌شود.
    if(s_mfloat > 0)
    {
       CalcRisk();
       double lim = s_account * s_mfloat / 100.0;
       int guard = 0;
-      while((c_totalRisk > lim + 0.01 || c_noSL > 0) && guard++ < 20)
+      while((c_totalRisk > lim + 0.01 || c_noSL > 0) && guard++ < 100)
       {
-         ulong best = 0; datetime bt = 0;
+         ulong bestPos = 0, bestOrder = 0;
+         datetime newest = 0;
          for(int i = 0; i < PositionsTotal(); i++)
          {
             ulong t = PositionGetTicket(i);
             if(t == 0 || !PositionSelectByTicket(t)) continue;
             double risk = 0, pnlAtSL = 0;
-            bool riskKnown = PosRisk(risk, pnlAtSL);
+            bool known = PosRisk(risk, pnlAtSL);
             datetime tm = (datetime)PositionGetInteger(POSITION_TIME);
-            if((!riskKnown || risk > 0) && tm >= bt){ best = t; bt = tm; }
+            if((!known || risk > 0) && tm >= newest){ bestPos = t; bestOrder = 0; newest = tm; }
          }
-         if(best == 0) break;
-         if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
-         bool closed = trade.PositionClose(best);
-         uint closeCode = trade.ResultRetcode();
-         if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
-            Alert("PropFirmGuard: ریسک شناور از حد مجاز بیشتر شد، جدیدترین معامله بسته شد.");
+         for(int i = 0; i < OrdersTotal(); i++)
+         {
+            ulong t = OrderGetTicket(i);
+            if(t == 0) continue;
+            double risk = 0, pnlAtSL = 0;
+            bool known = OrderRisk(risk, pnlAtSL);
+            datetime tm = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+            if((!known || risk > 0) && tm >= newest){ bestOrder = t; bestPos = 0; newest = tm; }
+         }
+
+         bool actionOk = false;
+         if(bestPos > 0 && PositionSelectByTicket(bestPos))
+         {
+            SetFillingFor(PositionGetString(POSITION_SYMBOL));
+            bool sent = trade.PositionClose(bestPos);
+            uint rc = trade.ResultRetcode();
+            actionOk = sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL);
+            if(!actionOk) Print("PropFirmGuard: failed to close risk position ", bestPos, " (", rc, "): ", trade.ResultRetcodeDescription());
+         }
+         else if(bestOrder > 0)
+         {
+            bool sent = trade.OrderDelete(bestOrder);
+            uint rc = trade.ResultRetcode();
+            actionOk = sent && rc == TRADE_RETCODE_DONE;
+            if(!actionOk) Print("PropFirmGuard: failed to delete risk order ", bestOrder, " (", rc, "): ", trade.ResultRetcodeDescription());
+         }
+         else break;
+
+         if(!actionOk) break; // Avoid hammering the trade server when the broker rejects the request.
          CalcRisk();
       }
    }
@@ -923,7 +1010,7 @@ void DrawStatus()
    else rOn = false;
    string rtxt = Money(c_totalRisk, 2) + (riskLimit > 0 ? " / " + Money(riskLimit, 2) : " (" + DoubleToString(c_totalRisk / s_account * 100.0, 2) + "%)");
    if(c_noSL > 0) rtxt += "   بدون SL/ریسک نامشخص: " + IntegerToString(c_noSL);
-   Card("cr", 312, "ریسک شناور", rtxt,
+   Card("cr", 312, "ریسک باز (پوزیشن + سفارش)", rtxt,
         PositionsTotal() > 0 ? DoubleToString(rRatio * 100, 0) + "%" : "-",
         rOn ? rRatio : -1, c_noSL > 0 ? cWarn : RatioColor(rRatio), riskLimit > 0);
 
