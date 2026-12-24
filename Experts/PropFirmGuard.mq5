@@ -1,9 +1,9 @@
-//+------------------------------------------------------------------+
-//|  PropFirmGuard.mq5  v6.1 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+﻿//+------------------------------------------------------------------+
+//|  PropFirmGuard.mq5  v6.3 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
-#property version   "6.10"
+#property version   "6.30"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
 #include <Trade\Trade.mqh>
@@ -65,6 +65,7 @@ bool   g_light = false;
 //--- اعلان زودهنگام توابع ذخیره (چون در بخش‌های بعدی تعریف می‌شوند)
 double GVGet(string n, double def);
 void   GVSet(string n, double v);
+bool   SetFillingFor(string sym);
 
 ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGROUND, CHART_COLOR_GRID,
    CHART_COLOR_CHART_UP, CHART_COLOR_CHART_DOWN, CHART_COLOR_CHART_LINE, CHART_COLOR_CANDLE_BULL,
@@ -101,13 +102,13 @@ double   g_pl_ptsSL = 0, g_pl_ptsTP = 0;
 datetime g_pl_t0 = 0, g_pl_t1 = 0, g_pl_t2 = 0;
 string   g_pl_bad = "", g_pl_rule = "", g_msg = "";
 datetime g_msgT = 0;
-bool     g_fresh = false;
+bool     g_fresh = false, g_recovering = false;
 int      g_atr = INVALID_HANDLE;
 ulong    g_sel = 0;
 
 //--- مقادیر محاسبه‌شده
 double c_bal, c_eq, c_dailyLimit, c_dailyLoss, c_dailyLeft, c_floor, c_ddUsed, c_ddLimit, c_ddRatio;
-double c_target, c_profit, c_pRatio, c_totalRisk, c_slPnl;
+double c_target, c_profit, c_pRatio, c_totalRisk, c_slPnl, c_maxTradeRisk;
 int    c_noSL, c_tdays, c_elapsed;
 string c_cur;
 
@@ -177,6 +178,15 @@ void SetPanelPalette()
    cOn        = Mix(cUp, clrBlack, 0.30);
    cOff       = Mix(cDown, clrBlack, 0.30);
    cTgt       = g_light ? C'41,98,255' : C'96,165,250';
+   if(!g_light)   // پالت پنل: بنفش-نیلی تیره، کارت‌های روشن‌تر، سبز مرواریدی و قرمز صورتی
+   {
+      COL_BG    = C'18,19,28';   COL_BORDER = C'38,38,56';  COL_HDR   = C'19,19,33';
+      COL_CARD  = C'37,36,53';   COL_CARD2  = C'33,33,49';  COL_CBORD = C'46,45,66';
+      COL_TRACK = C'18,19,28';   COL_FIELD  = C'18,19,28';  COL_BTN2  = C'57,59,77';
+      COL_TXT   = C'236,238,245'; COL_MUTED = C'155,158,178'; COL_TICK = C'236,238,245';
+      cUp = C'48,189,146'; cDown = C'224,72,104';
+      cOn = C'27,112,83';  cOff = C'111,59,65';
+   }
 }
 
 //--- ذخیره رنگ‌های اولیه چارت (فقط یک بار، قبل از اولین تغییر)
@@ -402,10 +412,11 @@ string NormNum(string s)
 }
 
 //--- بالانس ابتدای روز از روی تاریخچه (برای وقتی که اکسپرت وسط روز یا روی حساب فعال وصل می‌شود)
-double BalAtDayStart(datetime ds)
+bool BalAtDayStart(datetime ds, double &balAtStart)
 {
+   balAtStart = 0;
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
-   if(!HistorySelect(ds, TimeCurrent() + 86400)) return bal;
+   if(!HistorySelect(ds, TimeCurrent())) return false;
    double sum = 0;
    int n = HistoryDealsTotal();
    for(int i = 0; i < n; i++)
@@ -415,7 +426,8 @@ double BalAtDayStart(datetime ds)
       sum += HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION)
            + HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
    }
-   return bal - sum;
+   balAtStart = bal - sum;
+   return MathIsValidNumber(balAtStart) && balAtStart > 0;
 }
 
 datetime DayStart(datetime now)
@@ -438,7 +450,7 @@ int CountTradingDays()
       long type = HistoryDealGetInteger(t, DEAL_TYPE);
       if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
       datetime d = (datetime)HistoryDealGetInteger(t, DEAL_TIME);
-      d = d - (d % 86400);
+      d = DayStart(d);
       bool found = false;
       for(int k = 0; k < n; k++) if(days[k] == d){ found = true; break; }
       if(!found){ ArrayResize(days, n + 1); days[n++] = d; }
@@ -449,7 +461,7 @@ int CountTradingDays()
       if(t == 0) continue;
       datetime d = (datetime)PositionGetInteger(POSITION_TIME);
       if(d < g_start) continue;
-      d = d - (d % 86400);
+      d = DayStart(d);
       bool found = false;
       for(int k = 0; k < n; k++) if(days[k] == d){ found = true; break; }
       if(!found){ ArrayResize(days, n + 1); days[n++] = d; }
@@ -462,55 +474,187 @@ void CloseEverything()
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t > 0) trade.PositionClose(t);
+      if(t > 0 && PositionSelectByTicket(t))
+      {
+         string sym = PositionGetString(POSITION_SYMBOL);
+         if(!SetFillingFor(sym)) continue;
+         bool sent = trade.PositionClose(t);
+         uint rc = trade.ResultRetcode();
+         if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
+            Print("PropFirmGuard: failed to close position ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+      }
    }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong t = OrderGetTicket(i);
-      if(t > 0) trade.OrderDelete(t);
+      if(t > 0)
+      {
+         bool sent = trade.OrderDelete(t);
+         uint rc = trade.ResultRetcode();
+         if(!sent || rc != TRADE_RETCODE_DONE)
+            Print("PropFirmGuard: failed to delete pending order ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+      }
    }
 }
 
 //+------------------------------------------------------------------+
 //| ریسک شناور: زیان در صورت خوردن حد ضرر (از قیمت ورود تا SL)       |
 //+------------------------------------------------------------------+
-// پوزیشن باید قبلاً انتخاب شده باشد. خروجی: ریسک (مثبت) یا 0 اگر SL ندارد
-double PosRisk(double &pnlAtSL)
+// پوزیشن باید قبلاً انتخاب شده باشد. خروجی false یعنی ریسک قابل محاسبه/نامشخص است.
+bool PosRisk(double &risk, double &pnlAtSL)
 {
+   risk = 0;
    pnlAtSL = 0;
    double sl = PositionGetDouble(POSITION_SL);
-   if(sl <= 0) return 0;
+   string sym = PositionGetString(POSITION_SYMBOL);
+   double volume = PositionGetDouble(POSITION_VOLUME);
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   if(sl <= 0 || sym == "" || volume <= 0 || openPrice <= 0) return false;
+
    ENUM_ORDER_TYPE ot = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double p = 0;
-   if(!OrderCalcProfit(ot, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME),
-                       PositionGetDouble(POSITION_PRICE_OPEN), sl, p)) return 0;
+   ResetLastError();
+   if(!OrderCalcProfit(ot, sym, volume, openPrice, sl, p) || !MathIsValidNumber(p)) return false;
+
+   // OrderCalcProfit excludes carrying costs; include the currently accrued swap.
+   pnlAtSL = p + PositionGetDouble(POSITION_SWAP);
+   if(!MathIsValidNumber(pnlAtSL)) return false;
+   risk = MathMax(0.0, -pnlAtSL);
+   return true;
+}
+
+bool OrderRisk(double &risk, double &pnlAtSL)
+{
+   risk = 0;
+   pnlAtSL = 0;
+   // Caller must select the order with OrderGetTicket(index) before calling this helper.
+   ENUM_ORDER_TYPE orderType = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   ENUM_ORDER_TYPE calcType;
+   if(orderType == ORDER_TYPE_BUY_LIMIT || orderType == ORDER_TYPE_BUY_STOP || orderType == ORDER_TYPE_BUY_STOP_LIMIT)
+      calcType = ORDER_TYPE_BUY;
+   else if(orderType == ORDER_TYPE_SELL_LIMIT || orderType == ORDER_TYPE_SELL_STOP || orderType == ORDER_TYPE_SELL_STOP_LIMIT)
+      calcType = ORDER_TYPE_SELL;
+   else return false;
+
+   string sym = OrderGetString(ORDER_SYMBOL);
+   double sl = OrderGetDouble(ORDER_SL);
+   double volume = OrderGetDouble(ORDER_VOLUME_CURRENT);
+   double entry = OrderGetDouble(ORDER_PRICE_OPEN);
+   if(orderType == ORDER_TYPE_BUY_STOP_LIMIT || orderType == ORDER_TYPE_SELL_STOP_LIMIT)
+   {
+      double stopLimit = OrderGetDouble(ORDER_PRICE_STOPLIMIT);
+      if(stopLimit > 0) entry = stopLimit;
+   }
+   if(sym == "" || sl <= 0 || volume <= 0 || entry <= 0) return false;
+
+   double p = 0;
+   ResetLastError();
+   if(!OrderCalcProfit(calcType, sym, volume, entry, sl, p) || !MathIsValidNumber(p)) return false;
    pnlAtSL = p;
-   return (p < 0) ? -p : 0;
+   risk = MathMax(0.0, -pnlAtSL);
+   return true;
 }
 
 void CalcRisk()
 {
-   c_totalRisk = 0; c_slPnl = 0; c_noSL = 0;
+   c_totalRisk = 0; c_slPnl = 0; c_maxTradeRisk = 0; c_noSL = 0;
    for(int i = 0; i < PositionsTotal(); i++)
    {
       ulong t = PositionGetTicket(i);
       if(t == 0 || !PositionSelectByTicket(t)) continue;
-      if(PositionGetDouble(POSITION_SL) <= 0)
+      double risk = 0, pnlAtSL = 0;
+      if(!PosRisk(risk, pnlAtSL))
       {
+         // Missing SL and failed risk calculations are both unknown exposure, never zero risk.
          c_noSL++;
          c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
          continue;
       }
-      double pnl; double r = PosRisk(pnl);
-      c_totalRisk += r;
-      c_slPnl += pnl;
+      c_totalRisk += risk;
+      c_maxTradeRisk = MathMax(c_maxTradeRisk, risk);
+      c_slPnl += pnlAtSL;
+   }
+
+   // Pending orders are contingent exposure too; include their SL risk before allowing another entry.
+   for(int i = 0; i < OrdersTotal(); i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0) continue;
+      double risk = 0, pnlAtSL = 0;
+      if(!OrderRisk(risk, pnlAtSL))
+      {
+         c_noSL++;
+         continue;
+      }
+      c_totalRisk += risk;
+      c_maxTradeRisk = MathMax(c_maxTradeRisk, risk);
+      c_slPnl += pnlAtSL;
    }
 }
 
 void EnforceRisk()
 {
+   // Auto Close controls liquidation only. RuleCheck still blocks unsafe new entries when it is off.
    if(!s_auto) return;
-   //--- حداکثر ریسک هر معامله
+
+   // Reconcile contingent exposure before checking the configured risk caps.
+   CalcRisk();
+
+   // Unprotected/uncalculable positions and pending orders are not safe under active account drawdown limits.
+   if(s_daily > 0 || s_max > 0)
+   {
+      for(int i = PositionsTotal() - 1; i >= 0; i--)
+      {
+         ulong t = PositionGetTicket(i);
+         if(t == 0 || !PositionSelectByTicket(t)) continue;
+         double risk = 0, pnlAtSL = 0;
+         if(!PosRisk(risk, pnlAtSL))
+         {
+            string sym = PositionGetString(POSITION_SYMBOL);
+            if(!SetFillingFor(sym)) continue;
+            bool closed = trade.PositionClose(t);
+            uint rc = trade.ResultRetcode();
+            if(!closed || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
+               Print("PropFirmGuard: failed to close position with unknown risk ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: پوزیشن بدون ریسک قابل محاسبه بسته شد.");
+         }
+      }
+
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+      {
+         ulong t = OrderGetTicket(i);
+         if(t == 0) continue;
+         double risk = 0, pnlAtSL = 0;
+         if(!OrderRisk(risk, pnlAtSL))
+         {
+            bool deleted = trade.OrderDelete(t);
+            uint rc = trade.ResultRetcode();
+            if(!deleted || rc != TRADE_RETCODE_DONE)
+               Print("PropFirmGuard: failed to delete pending order without computable risk ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: سفارش معلق بدون ریسک قابل محاسبه حذف شد.");
+         }
+      }
+      CalcRisk();
+
+      double projectedEquity = c_bal + c_slPnl;
+      bool totalProjectedBreach = (s_max > 0 && projectedEquity <= c_floor);
+      bool dailyProjectedBreach = (s_daily > 0 && g_dayRef - projectedEquity >= c_dailyLimit);
+      if(totalProjectedBreach || dailyProjectedBreach)
+      {
+         g_blocked = totalProjectedBreach ? 2 : 1;
+         SaveState();
+         if(s_alerts)
+            Alert(totalProjectedBreach
+                  ? "PropFirmGuard: ریسک تا حد ضررهای فعلی از حد افت کل عبور می‌کند؛ همه معاملات بسته می‌شوند."
+                  : "PropFirmGuard: ریسک تا حد ضررهای فعلی از حد زیان روزانه عبور می‌کند؛ همه معاملات بسته می‌شوند.");
+         CloseEverything();
+         return;
+      }
+   }
+
+   //--- حداکثر ریسک هر پوزیشن/سفارش
    if(s_mtrade > 0)
    {
       double lim = s_account * s_mtrade / 100.0;
@@ -518,34 +662,88 @@ void EnforceRisk()
       {
          ulong t = PositionGetTicket(i);
          if(t == 0 || !PositionSelectByTicket(t)) continue;
-         double pnl; double r = PosRisk(pnl);
-         if(r > lim + 0.01)
+         double risk = 0, pnlAtSL = 0;
+         bool riskKnown = PosRisk(risk, pnlAtSL);
+         if(!riskKnown || risk > lim + 0.01)
          {
-            trade.PositionClose(t);
-            if(s_alerts) Alert("PropFirmGuard: ریسک این معامله از حد مجاز هر معامله بیشتر بود و بسته شد.");
+            string sym = PositionGetString(POSITION_SYMBOL);
+            if(!SetFillingFor(sym)) continue;
+            bool closed = trade.PositionClose(t);
+            uint rc = trade.ResultRetcode();
+            if(!closed || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
+               Print("PropFirmGuard: failed to close position ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: پوزیشن با ریسک نامشخص/بیش از حد مجاز بسته شد.");
+         }
+      }
+
+      for(int i = OrdersTotal() - 1; i >= 0; i--)
+      {
+         ulong t = OrderGetTicket(i);
+         if(t == 0) continue;
+         double risk = 0, pnlAtSL = 0;
+         bool riskKnown = OrderRisk(risk, pnlAtSL);
+         if(!riskKnown || risk > lim + 0.01)
+         {
+            bool deleted = trade.OrderDelete(t);
+            uint rc = trade.ResultRetcode();
+            if(!deleted || rc != TRADE_RETCODE_DONE)
+               Print("PropFirmGuard: failed to delete pending order ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: سفارش معلق با ریسک نامشخص/بیش از حد مجاز حذف شد.");
          }
       }
    }
-   //--- حداکثر ریسک شناور کل (جدیدترین معامله‌ها اول بسته می‌شوند)
+
+   //--- حداکثر ریسک کل پوزیشن‌ها و سفارش‌های معلق؛ جدیدترین تعهد ابتدا حذف/بسته می‌شود.
    if(s_mfloat > 0)
    {
       CalcRisk();
       double lim = s_account * s_mfloat / 100.0;
       int guard = 0;
-      while(c_totalRisk > lim + 0.01 && guard++ < 20)
+      while((c_totalRisk > lim + 0.01 || c_noSL > 0) && guard++ < 100)
       {
-         ulong best = 0; datetime bt = 0;
+         ulong bestPos = 0, bestOrder = 0;
+         datetime newest = 0;
          for(int i = 0; i < PositionsTotal(); i++)
          {
             ulong t = PositionGetTicket(i);
             if(t == 0 || !PositionSelectByTicket(t)) continue;
-            double pnl; double r = PosRisk(pnl);
+            double risk = 0, pnlAtSL = 0;
+            bool known = PosRisk(risk, pnlAtSL);
             datetime tm = (datetime)PositionGetInteger(POSITION_TIME);
-            if(r > 0 && tm >= bt){ best = t; bt = tm; }
+            if((!known || risk > 0) && tm >= newest){ bestPos = t; bestOrder = 0; newest = tm; }
          }
-         if(best == 0) break;
-         trade.PositionClose(best);
-         if(s_alerts) Alert("PropFirmGuard: ریسک شناور از حد مجاز بیشتر شد، جدیدترین معامله بسته شد.");
+         for(int i = 0; i < OrdersTotal(); i++)
+         {
+            ulong t = OrderGetTicket(i);
+            if(t == 0) continue;
+            double risk = 0, pnlAtSL = 0;
+            bool known = OrderRisk(risk, pnlAtSL);
+            datetime tm = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+            if((!known || risk > 0) && tm >= newest){ bestOrder = t; bestPos = 0; newest = tm; }
+         }
+
+         bool actionOk = false;
+         if(bestPos > 0 && PositionSelectByTicket(bestPos))
+         {
+            string sym = PositionGetString(POSITION_SYMBOL);
+            if(!SetFillingFor(sym)) break;
+            bool sent = trade.PositionClose(bestPos);
+            uint rc = trade.ResultRetcode();
+            actionOk = sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL);
+            if(!actionOk) Print("PropFirmGuard: failed to close risk position ", bestPos, " (", rc, "): ", trade.ResultRetcodeDescription());
+         }
+         else if(bestOrder > 0)
+         {
+            bool sent = trade.OrderDelete(bestOrder);
+            uint rc = trade.ResultRetcode();
+            actionOk = sent && rc == TRADE_RETCODE_DONE;
+            if(!actionOk) Print("PropFirmGuard: failed to delete risk order ", bestOrder, " (", rc, "): ", trade.ResultRetcodeDescription());
+         }
+         else break;
+
+         if(!actionOk) break; // Avoid hammering the trade server when the broker rejects the request.
          CalcRisk();
       }
    }
@@ -699,13 +897,20 @@ void DrawFrame(int H, string title)
 void MainTabs()
 {
    int tw = (PW - 24 - 8) / 3;
-   string lb[3] = {"معامله", PW < 300 ? "پراپ" : "وضعیت پراپ", "تنظیمات"};
+   string lb[3];
+   lb[0] = "معامله"; lb[1] = (PW < 300) ? "پراپ" : "وضعیت پراپ"; lb[2] = "تنظیمات";
    int pg[3]    = {2, 0, 1};
    for(int t = 0; t < 3; t++)
    {
       int rx = 12 + (2 - t) * (tw + 4);
       bool on = (g_page == pg[t]);
-      Btn("mt" + IntegerToString(t), lb[t], rx, HDR_H + 4, tw, 24, on ? COL_BTN : COL_BTN2, "", on ? clrWhite : COL_TXT);
+      if(g_light)
+         Btn("mt" + IntegerToString(t), lb[t], rx, HDR_H + 4, tw, 24, on ? COL_BTN : COL_BTN2, "", on ? clrWhite : COL_TXT);
+      else
+      {
+         Btn("mt" + IntegerToString(t), lb[t], rx, HDR_H + 4, tw, 24, COL_CARD, "", on ? clrWhite : COL_MUTED);
+         if(on) Rect("ul" + IntegerToString(t), rx + 8, HDR_H + 4 + 21, tw - 16, 2, clrWhite, clrWhite);
+      }
    }
 }
 
@@ -872,9 +1077,9 @@ void DrawStatus()
    else if(dEn) rRatio = 1;
    else rOn = false;
    string rtxt = Money(c_totalRisk, 2) + (riskLimit > 0 ? " / " + Money(riskLimit, 2) : " (" + DoubleToString(c_totalRisk / s_account * 100.0, 2) + "%)");
-   if(c_noSL > 0) rtxt += "   بدون SL: " + IntegerToString(c_noSL);
-   Card("cr", 312, "ریسک شناور", rtxt,
-        PositionsTotal() > 0 ? DoubleToString(rRatio * 100, 0) + "%" : "-",
+   if(c_noSL > 0) rtxt += "   بدون SL/ریسک نامشخص: " + IntegerToString(c_noSL);
+   Card("cr", 312, "ریسک باز (پوزیشن + سفارش)", rtxt,
+        (PositionsTotal() > 0 || OrdersTotal() > 0) ? DoubleToString(rRatio * 100, 0) + "%" : "-",
         rOn ? rRatio : -1, c_noSL > 0 ? cWarn : RatioColor(rRatio), riskLimit > 0);
 
    //--- کاشی‌های زمان
@@ -887,12 +1092,16 @@ void DrawStatus()
 
    //--- کاشی‌های حد: باقی‌مانده امروز، حداقل اکوییتی، بدترین حالت
    string wtxt = "-"; color wc = COL_MUTED;
-   if(PositionsTotal() > 0)
+   if(PositionsTotal() > 0 || OrdersTotal() > 0)
    {
-      double worstEq = c_bal + c_slPnl;
-      double worstLoss = MathMax(0.0, g_dayRef - worstEq);
-      wtxt = Money(worstLoss, 2);
-      wc = (dEn && worstLoss >= c_dailyLimit) ? cDown : ((dEn && worstLoss / c_dailyLimit >= s_warn / 100.0) ? cWarn : cUp);
+      if(c_noSL > 0){ wtxt = "نامشخص"; wc = cWarn; }
+      else
+      {
+         double worstEq = c_bal + c_slPnl;
+         double worstLoss = MathMax(0.0, g_dayRef - worstEq);
+         wtxt = Money(worstLoss, 2);
+         wc = (dEn && worstLoss >= c_dailyLimit) ? cDown : ((dEn && worstLoss / c_dailyLimit >= s_warn / 100.0) ? cWarn : cUp);
+      }
    }
    Tile("e1", 12 + 2 * (t3 + 8), 426, t3, 44, "باقی‌مانده امروز", dEn ? Money(MathMax(0.0, c_dailyLeft), 2) : "-",
         (dEn && c_dailyLeft <= 0) ? cDown : COL_TXT);
@@ -917,7 +1126,9 @@ int LotDigits()
 {
    double st = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    if(st <= 0) return 2;
-   return (int)MathMax(0.0, MathRound(-MathLog10(st)));
+   for(int digits = 0; digits <= 8; digits++)
+      if(MathAbs(st - NormalizeDouble(st, digits)) <= 1e-10) return digits;
+   return 8;
 }
 
 double NormLots(double lots)
@@ -932,38 +1143,66 @@ double NormLots(double lots)
    return NormalizeDouble(lots, LotDigits());
 }
 
-double GetATR()
+double GetATRForSymbol(string sym)
 {
-   double v = 0;
-   if(g_atr != INVALID_HANDLE)
+   bool temporary = (sym != _Symbol);
+   int handle = temporary ? iATR(sym, _Period, 14) : g_atr;
+   double value = 0;
+   if(handle != INVALID_HANDLE)
    {
-      double b[1];
-      if(CopyBuffer(g_atr, 0, 1, 1, b) == 1) v = b[0];
+      double buffer[1];
+      if(CopyBuffer(handle, 0, 1, 1, buffer) == 1) value = buffer[0];
+      if(temporary) IndicatorRelease(handle);
    }
-   if(v <= 0) v = SymbolInfoDouble(_Symbol, SYMBOL_BID) * 0.003;
-   return v;
+   if(value <= 0 || !MathIsValidNumber(value))
+   {
+      double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+      double price = SymbolInfoDouble(sym, SYMBOL_BID);
+      // A points-based fallback avoids an excessively wide 0.3%-of-price trail on CFDs/crypto.
+      if(point > 0) value = point * 100.0;
+      else if(price > 0) value = price * 0.0005;
+   }
+   return value;
 }
+double GetATR(){ return GetATRForSymbol(_Symbol); }
 
 double MinStopDist(string sym)
 {
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   double lv = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
-   return (MathMax(lv, 2.0) + 1.0) * pt;
+   if(pt <= 0) return 0;
+   double stops = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   double freeze = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL);
+   return (MathMax(MathMax(stops, freeze), 2.0) + 1.0) * pt;
 }
 
-void SetFillingFor(string sym)
+bool SetFillingFor(string sym)
 {
-   long fm = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
-   if((fm & SYMBOL_FILLING_FOK) != 0)      trade.SetTypeFilling(ORDER_FILLING_FOK);
-   else if((fm & SYMBOL_FILLING_IOC) != 0) trade.SetTypeFilling(ORDER_FILLING_IOC);
-   else                                    trade.SetTypeFilling(ORDER_FILLING_RETURN);
+   if(sym == "" || !SymbolSelect(sym, true))
+   {
+      Print("PropFirmGuard: cannot select symbol for trade management: ", sym);
+      return false;
+   }
+   // Let the standard library choose a mode supported by this symbol/execution type.
+   if(!trade.SetTypeFillingBySymbol(sym))
+   {
+      Print("PropFirmGuard: cannot determine a supported filling mode for ", sym);
+      return false;
+   }
+   return true;
 }
 
 //--- بررسی قوانین پراپ برای یک ریسک جدید (رشته خالی = مشکلی نیست)
 string RuleCheck(double risk)
 {
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
-   if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
+   if(s_mtrade > 0)
+   {
+      double tradeLimit = s_account * s_mtrade / 100.0;
+      if(risk > tradeLimit + 0.01 || c_maxTradeRisk > tradeLimit + 0.01)
+         return "ریسک یکی از معاملات یا سفارش‌های موجود از حد هر معامله بیشتر است";
+   }
+   if((s_mfloat > 0 || s_mtrade > 0 || s_daily > 0 || s_max > 0) && c_noSL > 0)
+      return "ریسک حداقل یک معامله نامشخص است؛ SL را بررسی کن یا معامله را ببند";
    if(s_mfloat > 0 && c_totalRisk + risk > s_account * s_mfloat / 100.0 + 0.01) return "ریسک شناور از حد مجاز می‌گذرد";
    if(s_daily > 0)
    {
@@ -984,8 +1223,8 @@ void PlanCalc()
    g_pl_bad = ""; g_pl_rule = "";
    ENUM_ORDER_TYPE ot = g_pl_dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double p1 = 0, p2 = 0;
-   bool ok1 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_sl, p1);
-   bool ok2 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_tp, p2);
+   bool ok1 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_sl, p1) && MathIsValidNumber(p1);
+   bool ok2 = OrderCalcProfit(ot, _Symbol, 1.0, g_pl_entry, g_pl_tp, p2) && MathIsValidNumber(p2);
    g_pl_loss1 = ok1 ? -p1 : 0;
    g_pl_prof1 = ok2 ? p2 : 0;
    g_pl_base  = s_rbase ? s_account : AccountInfoDouble(ACCOUNT_BALANCE);
@@ -995,9 +1234,11 @@ void PlanCalc()
    g_pl_ptsTP = tdist / _Point;
    g_pl_lots = 0; g_pl_risk = 0; g_pl_profit = 0;
    if(g_pl_loss1 <= 0){ g_pl_bad = "SL نامعتبر است"; return; }
+   if(!ok2 || g_pl_prof1 <= 0){ g_pl_bad = "TP نامعتبر است"; return; }
    if(s_rmode) g_pl_lots = NormLots(g_pl_base * s_riskpct / 100.0 / g_pl_loss1);
    else        g_pl_lots = NormLots(s_lot);
-   if(g_pl_lots <= 0){ g_pl_bad = "ریسک برای حداقل حجم کافی نیست"; return; }   g_pl_risk   = g_pl_lots * g_pl_loss1;
+   if(g_pl_lots <= 0){ g_pl_bad = "ریسک برای حداقل حجم کافی نیست"; return; }
+   g_pl_risk   = g_pl_lots * g_pl_loss1;
    g_pl_profit = g_pl_lots * g_pl_prof1;
    g_pl_rule   = RuleCheck(g_pl_risk);
 }
@@ -1366,32 +1607,59 @@ void PlanDragEnd()
 void PlaceOrder()
 {
    if(!g_pl_on) return;
-   PlanCalc();
-   if(g_pl_bad != ""){ Msg(g_pl_bad); return; }
-   if(g_pl_rule != "" && s_auto){ Msg("رد شد: " + g_pl_rule); return; }
-   SetFillingFor(_Symbol);
-   trade.SetExpertMagicNumber(InpMagic);
-   trade.SetDeviationInPoints(30);
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
-   bool ok = false;
+   CalcRisk();
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick) || tick.ask <= 0 || tick.bid <= 0)
+   { Msg("قیمت لحظه‌ای نماد در دسترس نیست"); return; }
+   double ask = tick.ask, bid = tick.bid;
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0, sl, tp, "PFG");
-      else             ok = trade.Sell(lots, _Symbol, 0, sl, tp, "PFG");
+      double liveEntry = g_pl_dir > 0 ? ask : bid;
+      if(liveEntry <= 0){ Msg("قیمت لحظه‌ای نماد در دسترس نیست"); return; }
+      g_pl_entry = NormalizeDouble(liveEntry, _Digits);
+   }
+   PlanCalc();
+   if(g_pl_bad != ""){ Msg(g_pl_bad); return; }
+   if(g_pl_rule != ""){ Msg("رد شد: " + g_pl_rule); return; }
+   if(!SetFillingFor(_Symbol)){ Msg("نوع اجرای سفارش برای این نماد قابل تشخیص نیست"); return; }
+   trade.SetExpertMagicNumber(InpMagic);
+   trade.SetDeviationInPoints(30);
+   double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
+   bool ok = false;
+   double minD = MinStopDist(_Symbol);
+   if(minD <= 0 || bid <= 0 || ask <= 0){ Msg("اطلاعات قیمت/محدودیت نماد در دسترس نیست"); return; }
+   sl = NormalizeDouble(sl, _Digits);
+   tp = NormalizeDouble(tp, _Digits);
+   e  = NormalizeDouble(e, _Digits);
+   if(!g_pl_pend)
+   {
+      // Re-check stop distances against the live quote, not the quote used when the plan was drawn.
+      if(g_pl_dir > 0)
+      {
+         if(sl >= bid || bid - sl < minD){ Msg("حد ضرر Buy با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         if(tp <= bid || tp - bid < minD){ Msg("حد سود Buy با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         ok = trade.Buy(lots, _Symbol, 0, sl, tp, "PFG");
+      }
+      else
+      {
+         if(sl <= ask || sl - ask < minD){ Msg("حد ضرر Sell با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         if(tp >= ask || ask - tp < minD){ Msg("حد سود Sell با فاصله مجاز بروکر هماهنگ نیست"); return; }
+         ok = trade.Sell(lots, _Symbol, 0, sl, tp, "PFG");
+      }
    }
    else
    {
-      double minD = MinStopDist(_Symbol);
       if(g_pl_dir > 0)
       {
          if(MathAbs(e - ask) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
+         if(sl >= e || e - sl < minD || tp <= e || tp - e < minD){ Msg("فاصله SL/TP سفارش Buy معتبر نیست"); return; }
          ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG")
                         : trade.BuyStop(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG");
       }
       else
       {
          if(MathAbs(e - bid) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
+         if(sl <= e || sl - e < minD || tp >= e || e - tp < minD){ Msg("فاصله SL/TP سفارش Sell معتبر نیست"); return; }
          ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG")
                         : trade.SellStop(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG");
       }
@@ -1426,14 +1694,38 @@ bool TrOn(ulong t){ return GlobalVariableCheck(P + TrKey(t)); }
 bool ClosePct(ulong ticket, double pct)
 {
    if(!PositionSelectByTicket(ticket)) return false;
+   pct = MathMax(0.0, MathMin(100.0, pct));
+   if(pct <= 0) return false;
    string sym = PositionGetString(POSITION_SYMBOL);
    double vol = PositionGetDouble(POSITION_VOLUME);
+   if(pct >= 100.0 - 1e-8)
+   {
+      if(!SetFillingFor(sym)) return false;
+      bool sentFull = trade.PositionClose(ticket);
+      uint fullCode = trade.ResultRetcode();
+      if(sentFull && (fullCode == TRADE_RETCODE_DONE || fullCode == TRADE_RETCODE_DONE_PARTIAL)) return true;
+      Msg("خطا: " + trade.ResultRetcodeDescription());
+      return false;
+   }
    double st = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), mn = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
    if(st <= 0) st = 0.01;
-   double cv = MathFloor(vol * pct / 100.0 / st + 1e-9) * st;
+   if(mn <= 0) mn = st;
+   int digits = 0;
+   for(; digits <= 8; digits++) if(MathAbs(st - NormalizeDouble(st, digits)) <= 1e-10) break;
+   double cv = NormalizeDouble(MathFloor(vol * pct / 100.0 / st + 1e-9) * st, MathMin(digits, 8));
    if(cv < mn - 1e-12 || vol - cv < mn - 1e-12){ Msg("حجم برای بستن بخشی کافی نیست"); return false; }
-   SetFillingFor(sym);
-   if(trade.PositionClosePartial(ticket, cv)) return true;
+   if(!SetFillingFor(sym)) return false;
+   bool hedging = (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING);
+   bool sent = false;
+   if(hedging) sent = trade.PositionClosePartial(ticket, cv);
+   else
+   {
+      bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      sent = buy ? trade.Sell(cv, sym, 0, 0, 0, "PFG partial close")
+                 : trade.Buy(cv, sym, 0, 0, 0, "PFG partial close");
+   }
+   uint rc = trade.ResultRetcode();
+   if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL)) return true;
    Msg("خطا: " + trade.ResultRetcodeDescription());
    return false;
 }
@@ -1447,6 +1739,11 @@ bool MoveToBE(ulong ticket)
    double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
    int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    double minD = MinStopDist(sym);
+   if(bid <= 0 || ask <= 0 || minD <= 0)
+   {
+      Msg("قیمت یا محدودیت معاملاتی نماد در دسترس نیست");
+      return false;
+   }
    double nsl = NormalizeDouble(open, dg);
    if(buy)
    {
@@ -1458,12 +1755,14 @@ bool MoveToBE(ulong ticket)
       if(nsl - ask < minD){ Msg("قیمت هنوز برای BE به اندازه کافی جلو نرفته"); return false; }
       if(sl > 0 && sl <= nsl){ Msg("SL از قبل در BE یا پایین‌تر است"); return false; }
    }
-   if(trade.PositionModify(ticket, nsl, tp)) return true;
+   bool sent = trade.PositionModify(ticket, nsl, tp);
+   uint rc = trade.ResultRetcode();
+   if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_NO_CHANGES)) return true;
    Msg("خطا: " + trade.ResultRetcodeDescription());
    return false;
 }
 
-void ActPartial(){ if(!SelPos()) return; if(ClosePct(g_sel, s_part)) Msg("بخشی از معامله بسته شد"); }
+void ActPartial(){ if(!SelPos()) return; if(ClosePct(g_sel, s_part)) Msg("حجم انتخابی از معامله بسته شد"); }
 void ActBE(){ if(!SelPos()) return; if(MoveToBE(g_sel)) Msg("SL به نقطه ورود رفت"); }
 void ActRF()
 {
@@ -1477,22 +1776,32 @@ void ActTR()
    if(!SelPos()) return;
    if(TrOn(g_sel)){ GlobalVariableDel(P + TrKey(g_sel)); Msg("تریلینگ خاموش شد"); return; }
    double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL);
-   double d = sl > 0 ? MathAbs(open - sl) : GetATR();
-   if(d <= 0) d = GetATR();
+   double d = sl > 0 ? MathAbs(open - sl) : GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
+   if(d <= 0 || !MathIsValidNumber(d))
+   {
+      Msg("ATR برای این نماد آماده نیست؛ چند لحظه بعد دوباره تلاش کن");
+      return;
+   }
+   double minTrail = MinStopDist(PositionGetString(POSITION_SYMBOL));
+   if(minTrail > 0) d = MathMax(d, minTrail * 1.5);
    GVSet(TrKey(g_sel), d);
    Msg("تریلینگ روشن شد");
 }
 void ActClose(ulong t)
 {
    if(!PositionSelectByTicket(t)) return;
-   SetFillingFor(PositionGetString(POSITION_SYMBOL));
-   if(trade.PositionClose(t)) Msg("معامله بسته شد");
+   if(!SetFillingFor(PositionGetString(POSITION_SYMBOL))){ Msg("نوع اجرای سفارش برای این نماد قابل تشخیص نیست"); return; }
+   bool sent = trade.PositionClose(t);
+   uint rc = trade.ResultRetcode();
+   if(sent && rc == TRADE_RETCODE_DONE) Msg("معامله بسته شد");
+   else if(sent && rc == TRADE_RETCODE_DONE_PARTIAL) Msg("بخشی از معامله بسته شد؛ وضعیت پوزیشن را بررسی کن");
    else Msg("خطا: " + trade.ResultRetcodeDescription());
 }
 
 //--- تریلینگ: فاصله ثابت از قیمت، فقط در جهت سود
 void TrailTick()
 {
+   static datetime lastErrorLog = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
@@ -1500,20 +1809,37 @@ void TrailTick()
       string sym = PositionGetString(POSITION_SYMBOL);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double d = GVGet(TrKey(t), 0);
-      if(d <= 0) continue;
+      if(d <= 0 || !MathIsValidNumber(d)) continue;
       double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+      if(bid <= 0 || ask <= 0) continue;
       int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       double minD = MinStopDist(sym), step = d * 0.1;
+      if(minD <= 0) continue;
+      double nextSL = 0;
+      bool shouldModify = false;
       if(buy)
       {
-         double nsl = NormalizeDouble(bid - d, dg);
-         if(nsl > sl + step && bid - nsl >= minD) trade.PositionModify(t, nsl, tp);
+         nextSL = NormalizeDouble(bid - d, dg);
+         shouldModify = (nextSL > sl + step && bid - nextSL >= minD);
       }
       else
       {
-         double nsl = NormalizeDouble(ask + d, dg);
-         if((sl <= 0 || nsl < sl - step) && nsl - ask >= minD) trade.PositionModify(t, nsl, tp);
+         nextSL = NormalizeDouble(ask + d, dg);
+         shouldModify = ((sl <= 0 || nextSL < sl - step) && nextSL - ask >= minD);
+      }
+      if(!shouldModify) continue;
+
+      bool sent = trade.PositionModify(t, nextSL, tp);
+      uint rc = trade.ResultRetcode();
+      if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_NO_CHANGES))
+      {
+         datetime now = TimeCurrent();
+         if(now - lastErrorLog >= 60)
+         {
+            Print("PropFirmGuard: trailing modify failed for position ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            lastErrorLog = now;
+         }
       }
    }
 }
@@ -1574,6 +1900,7 @@ void DrawTrade()
    g_bfs = 8;
    int W = PW;
    int y = HDR_H + 6;
+   Rect("sec1", 4, y - 3, W - 8, 100, COL_CARD, COL_CARD);
 
    //--- ردیف مقدار: - مقدار + حالت CL
    Btn("tr_minus", "-", 8, y, 26, 28, COL_BTN2, "", COL_TXT);
@@ -1584,14 +1911,16 @@ void DrawTrade()
 
    //--- Buy / Sell / Set
    y += 34;
-   color bBuy = Mix(COL_CARD, cUp, 0.40), bSell = Mix(COL_CARD, cDown, 0.40);
-   Btn("tr_buy",  "Buy",  8, y, 60, 28, bBuy, "", COL_TXT);
-   Btn("tr_sell", "Sell", 72, y, 60, 28, bSell, "", COL_TXT);
+   color bBuy  = g_light ? Mix(COL_CARD, cUp, 0.40)   : C'30,54,60';
+   color bSell = g_light ? Mix(COL_CARD, cDown, 0.40) : C'80,37,58';
+   color tcB = g_light ? COL_TXT : C'176,205,200', tcS = g_light ? COL_TXT : C'214,178,194';
+   Btn("tr_buy",  "Buy",  8, y, 60, 28, bBuy, "", tcB);
+   Btn("tr_sell", "Sell", 72, y, 60, 28, bSell, "", tcS);
    Rect("trsep", 137, y, 1, 60, COL_CBORD, COL_CBORD);
    Btn("tr_set", "Set >", 143, y, W - 8 - 143, 28, g_pl_on ? clrWhite : COL_BTN2, "", g_pl_on ? clrBlack : COL_TXT);
    y += 32;
-   Btn("tr_pbuy",  "Pend. Buy",  8, y, 60, 28, bBuy, "", COL_TXT);
-   Btn("tr_psell", "Pend. Sell", 72, y, 60, 28, bSell, "", COL_TXT);
+   Btn("tr_pbuy",  "Pend. Buy",  8, y, 60, 28, bBuy, "", tcB);
+   Btn("tr_psell", "Pend. Sell", 72, y, 60, 28, bSell, "", tcS);
    Btn("tr_cancel", "Cancel", 143, y, W - 8 - 143, 28, COL_BTN2, "", COL_TXT);
 
    //--- خلاصه پلن
@@ -1610,7 +1939,9 @@ void DrawTrade()
 
    //--- پوزیشن‌های باز
    y += 30;
-   Rect("tph", 8, y, W - 16, 22, COL_HDR, COL_CBORD);
+   int secH = 26 + rows * 28 + (total > rows ? 14 : 0) + (total > 0 ? 30 : 0) + 28 + 6;
+   Rect("sec2", 4, y - 3, W - 8, secH, COL_CARD, COL_CARD);
+   Rect("tph", 8, y, W - 16, 22, COL_CARD, COL_CARD);
    Lbl("tph_l", "Open Positions", 16, y + 5, COL_MUTED, 9, ANCHOR_LEFT_UPPER, true);
    Lbl("tph_n", IntegerToString(total), 112, y + 5, COL_TXT, 9, ANCHOR_LEFT_UPPER, true);
    y += 26;
@@ -1631,7 +1962,7 @@ void DrawTrade()
       bool sel = (t == g_sel);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double pr = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
-      Btn("pr_" + rid, "", 8, y, W - 16, 26, sel ? Mix(COL_CARD, COL_BTN, 0.35) : COL_CARD);
+      Btn("pr_" + rid, "", 8, y, W - 16, 26, sel ? Mix(COL_CARD2, COL_BTN, 0.35) : COL_CARD2);
       Lbl("pr_" + rid + "_a", PositionGetString(POSITION_SYMBOL), 14, y + 6, COL_TXT, 9, ANCHOR_LEFT_UPPER, true);
       Lbl("pr_" + rid + "_b", buy ? "B" : "S", 72, y + 6, buy ? cUp : cDown, 9, ANCHOR_LEFT_UPPER, true);
       Lbl("pr_" + rid + "_c", DoubleToString(PositionGetDouble(POSITION_VOLUME), LotDigits()), 86, y + 7, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
@@ -1648,7 +1979,7 @@ void DrawTrade()
    {
       bool tron = (g_sel != 0 && TrOn(g_sel));
       int bw = (W - 16 - 12) / 4;
-      Btn("ac_part", DoubleToString(s_part, 0) + "%", 8, y, bw, 24, Mix(COL_CARD, COL_BTN, 0.45), "بستن بخشی از حجم", COL_TXT);
+      Btn("ac_part", DoubleToString(s_part, 0) + "%", 8, y, bw, 24, g_light ? Mix(COL_CARD, COL_BTN, 0.45) : C'31,52,88', "بستن بخشی از حجم", COL_TXT);
       Btn("ac_tr", tron ? "TR ✓" : "TR", 8 + bw + 4, y, bw, 24, COL_BTN2, "تریلینگ استاپ", tron ? cUp : COL_TXT);
       Btn("ac_be", "BE", 8 + 2 * (bw + 4), y, bw, 24, COL_BTN2, "SL روی نقطه ورود", COL_TXT);
       Btn("ac_rf", "RF", 8 + 3 * (bw + 4), y, bw, 24, COL_BTN2, "ریسک‌فری: نیمی از حجم بسته و SL روی ورود", COL_TXT);
@@ -1657,9 +1988,9 @@ void DrawTrade()
 
    //--- Total Profit
    color pc = sumP >= 0 ? cUp : cDown;
-   Rect("tpr", 8, y, W - 16, 28, COL_CARD, COL_CBORD);
+   Rect("tpr", 8, y, W - 16, 28, COL_CARD, COL_CARD);
    Lbl("tpr_l", "Total Profit", 16, y + 8, COL_TXT, 9, ANCHOR_LEFT_UPPER, true);
-   Rect("tpr_b", 100, y + 3, W - 112, 22, Tint(pc), pc);
+   Rect("tpr_b", 100, y + 3, W - 112, 22, g_light ? Tint(pc) : C'19,26,40', g_light ? pc : C'30,40,53');
    Lbl("tpr_v", StringFormat("%s%.2f $  (%s%.2f %%)", sumP >= 0 ? "+" : "", sumP, sumP >= 0 ? "+" : "", sumP / bal * 100.0),
        100 + (W - 112) / 2, y + 14, pc, 9, ANCHOR_CENTER, true);
    y += 34;
@@ -1685,27 +2016,48 @@ void Update()
 
    //--- ریست روزانه
    datetime ds = DayStart(now);
+   bool baselineFailed = false;
    if(ds != g_dayKey)
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
       double base;
-      if(running || g_fresh)
+      if(running && g_recovering)
+      {
+         // EA was offline across reset: reconstruct balance baseline from deal history.
+         if(!BalAtDayStart(ds, base))
+         {
+            baselineFailed = true;
+            base = (s_daily > 0) ? c_eq + s_account * s_daily / 100.0 : c_bal;
+            if(s_daily > 0 && g_blocked == 0) g_blocked = 1; // Fail closed: do not erase today's loss on history errors.
+            if(s_alerts) Alert("PropFirmGuard: تاریخچه معاملات برای محاسبه مبنای روز در دسترس نیست؛ معاملات تا ریست بعدی مسدود شدند.");
+         }
+         if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds)
+            base = MathMax(base, GVGet("dayEq", base));
+      }
+      else if(running || g_fresh)
       {
          base = s_higher ? MathMax(c_bal, c_eq) : c_bal;
          GVSet("dayEq", MathMax(c_bal, c_eq)); GVSet("dayEqKey", (double)ds);
       }
       else
       {
-         base = BalAtDayStart(ds);
+         if(!BalAtDayStart(ds, base))
+         {
+            baselineFailed = true;
+            base = (s_daily > 0) ? c_eq + s_account * s_daily / 100.0 : c_bal;
+            if(s_daily > 0 && g_blocked == 0) g_blocked = 1;
+            if(s_alerts) Alert("PropFirmGuard: تاریخچه معاملات برای محاسبه مبنای روز در دسترس نیست؛ معاملات تا ریست بعدی مسدود شدند.");
+         }
          if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds) base = MathMax(base, GVGet("dayEq", base));
       }
       g_fresh = false;
       g_dayKey = ds;
       g_dayRef = base;
       g_warnDaily = false;
-      if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
+      if(running && g_blocked == 1 && s_unblock && !baselineFailed) g_blocked = 0;
       SaveState();
    }
+   g_recovering = false;
    if(c_eq > g_peak){ g_peak = c_eq; GVSet("peak", g_peak); }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
@@ -1720,8 +2072,9 @@ void Update()
    c_floor = s_account * (1.0 - s_max / 100.0);
    if(s_trailing)
    {
-      c_floor = g_peak - s_account * s_max / 100.0;
-      if(c_floor > s_account) c_floor = s_account;
+      double initialFloor = s_account * (1.0 - s_max / 100.0);
+      // A trailing floor may ratchet upward, but must never move downward below the initial floor.
+      c_floor = MathMax(initialFloor, MathMin(s_account, g_peak - s_account * s_max / 100.0));
    }
    double totalLeft = tEn ? c_eq - c_floor : 1e12;
    c_ddUsed  = MathMax(0.0, top - c_eq);
@@ -1752,7 +2105,7 @@ void Update()
          if(s_alerts) Alert("PropFirmGuard: حد زیان روزانه نقض شد!");
       }
    }
-   if(g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
+   if(g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0 && OrdersTotal() == 0)
    {
       g_blocked = 3; SaveState();
       if(s_alerts) Alert("PropFirmGuard: تبریک! تارگت سود و حداقل روز معاملاتی کامل شد.");
@@ -1768,7 +2121,7 @@ void Update()
       if(PositionsTotal() > 0 || OrdersTotal() > 0) CloseEverything();
 
    //--- ریسک شناور
-   if(g_blocked == 0) EnforceRisk();
+   if(g_blocked == 0 || (g_blocked == 3 && !s_stop)) EnforceRisk();
    CalcRisk();
 
    //--- هشدارها
@@ -1778,9 +2131,9 @@ void Update()
       { g_warnDaily = true; Alert("PropFirmGuard: به ", DoubleToString(s_warn, 0), "% حد زیان روزانه رسیدی!"); }
       if(!g_warnTotal && tEn && c_ddRatio >= s_warn / 100.0)
       { g_warnTotal = true; Alert("PropFirmGuard: به ", DoubleToString(s_warn, 0), "% حد افت کل رسیدی!"); }
-      if(!g_warnRisk && dEn && PositionsTotal() > 0 && c_dailyLeft > 0 && c_totalRisk >= c_dailyLeft)
+      if(!g_warnRisk && dEn && (PositionsTotal() > 0 || OrdersTotal() > 0) && c_dailyLeft > 0 && c_totalRisk >= c_dailyLeft)
       { g_warnRisk = true; Alert("PropFirmGuard: ریسک شناور از زیان روزانه باقی‌مانده بیشتر است!"); }
-      if(PositionsTotal() == 0) g_warnRisk = false;
+      if(PositionsTotal() == 0 && OrdersTotal() == 0) g_warnRisk = false;
    }
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
@@ -1812,13 +2165,15 @@ int OnInit()
    {
       ResetChallenge();
       // اولین اتصال: مبنا = بالانس ابتدای امروز تا معاملات امروز هم حساب شوند
-      g_startBalance = BalAtDayStart(DayStart(TimeCurrent()));
+      double firstDayBase = 0;
+      if(BalAtDayStart(DayStart(TimeCurrent()), firstDayBase)) g_startBalance = firstDayBase;
       s_account = g_startBalance;
       g_fresh = false;
       SaveState();
    }
    else LoadState();
-   g_dayKey = 0;   // همگام‌سازی مبنای روز با تاریخچه معاملات
+   // Keep persisted day key so daily-unblock logic survives terminal restarts.
+   g_recovering = true;
    LoadLayout();
    g_theme = (int)GVGet("theme", 0);
    if(g_theme < 0 || g_theme > 5) g_theme = 0;
@@ -1826,6 +2181,8 @@ int OnInit()
    if(g_theme > 0) ApplyChart();
    g_page = 0;
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, true);
+   trade.SetAsyncMode(false);
+   trade.SetDeviationInPoints(30);
    EventSetTimer(1);
    Update();
    return INIT_SUCCEEDED;
@@ -1837,6 +2194,7 @@ void OnDeinit(const int reason)
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, false);
    ClearUI();
    ObjectsDeleteAll(0, PL);
+   RestoreOriginals();
    if(g_atr != INVALID_HANDLE) IndicatorRelease(g_atr);
    ChartRedraw();
 }
@@ -1996,7 +2354,8 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
       else if(k == "ac_tr"){ ActTR(); Update(); Redraw(); }
       else if(k == "ac_be"){ ActBE(); Update(); Redraw(); }
       else if(k == "ac_rf"){ ActRF(); Update(); Redraw(); }
-      else if(StringFind(k, "t_") == 0)      {
+      else if(StringFind(k, "t_") == 0)
+      {
          string key = StringSubstr(k, 2);
          for(int i = 0; i < 10; i++)
             if(BKEY[i] == key)
