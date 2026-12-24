@@ -598,9 +598,27 @@ void EnforceRisk()
    // Reconcile contingent exposure before checking the configured risk caps.
    CalcRisk();
 
-   // A pending order without a computable SL can activate later with unbounded exposure.
+   // Unprotected/uncalculable positions and pending orders are not safe under active account drawdown limits.
    if(s_daily > 0 || s_max > 0)
    {
+      for(int i = PositionsTotal() - 1; i >= 0; i--)
+      {
+         ulong t = PositionGetTicket(i);
+         if(t == 0 || !PositionSelectByTicket(t)) continue;
+         double risk = 0, pnlAtSL = 0;
+         if(!PosRisk(risk, pnlAtSL))
+         {
+            string sym = PositionGetString(POSITION_SYMBOL);
+            if(!SetFillingFor(sym)) continue;
+            bool closed = trade.PositionClose(t);
+            uint rc = trade.ResultRetcode();
+            if(!closed || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL))
+               Print("PropFirmGuard: failed to close position with unknown risk ", t, " (", rc, "): ", trade.ResultRetcodeDescription());
+            else if(s_alerts)
+               Alert("PropFirmGuard: پوزیشن بدون ریسک قابل محاسبه بسته شد.");
+         }
+      }
+
       for(int i = OrdersTotal() - 1; i >= 0; i--)
       {
          ulong t = OrderGetTicket(i);
@@ -1751,6 +1769,8 @@ void ActTR()
       Msg("ATR برای این نماد آماده نیست؛ چند لحظه بعد دوباره تلاش کن");
       return;
    }
+   double minTrail = MinStopDist(PositionGetString(POSITION_SYMBOL));
+   if(minTrail > 0) d = MathMax(d, minTrail * 1.5);
    GVSet(TrKey(g_sel), d);
    Msg("تریلینگ روشن شد");
 }
