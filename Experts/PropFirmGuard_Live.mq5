@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.33 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.34 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.33"
+#property version   "1.34"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -510,14 +510,18 @@ double LiveBaselineSignature()
 
 double LiveRuleModeSignature()
 {
-   // Reset hour and daily-loss basis affect the daily reference; trailing
-   // remains independently protected by the peak-equity requirement.
+   // Reset hour and daily-loss basis affect the daily reference.
    string raw = IntegerToString((long)s_reset) + "|" +
                 (s_higher ? "1" : "0");
    ulong hash = 0;
    for(int i = 0; i < StringLen(raw); i++)
       hash = (hash * 131 + (ulong)StringGetCharacter(raw, i)) % 2147483647;
    return (double)hash;
+}
+
+double LiveTrailingModeSignature()
+{
+   return s_trailing ? 1.0 : 0.0;
 }
 
 double LiveDailyReferenceSignature()
@@ -644,6 +648,7 @@ void InitializeLiveChallenge()
 
    SGVSet("baselineSigV2", LiveBaselineSignature());
    SGVSet("modeSig", LiveRuleModeSignature());
+   SGVSet("trailModeSig", LiveTrailingModeSignature());
    // Save current daily-reference inputs so stale values from an older
    // challenge are not reapplied after a confirmed fresh start.
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
@@ -699,6 +704,7 @@ void ResetChallenge()
 
    SGVSet("baselineSigV2", LiveBaselineSignature());
    SGVSet("modeSig", LiveRuleModeSignature());
+   SGVSet("trailModeSig", LiveTrailingModeSignature());
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
 }
@@ -2866,6 +2872,24 @@ int OnInit()
             }
          }
          SGVSet("dayRefOk", g_dayRefVerified ? 1 : 0);
+         SaveState();
+      }
+
+      double currentTrailModeSignature = LiveTrailingModeSignature();
+      bool hasTrailModeSignature = GlobalVariableCheck(PS + "trailModeSig");
+      bool trailModeChanged = !hasTrailModeSignature ||
+         MathAbs(SGVGet("trailModeSig", -1) - currentTrailModeSignature) > 0.5;
+      if(trailModeChanged)
+      {
+         // When enabling trailing on an existing challenge, the live peak
+         // since attachment is not a substitute for the historical challenge peak.
+         if(s_trailing && !g_manualFreshStart && InpLivePeakEquity <= 0)
+         {
+            g_peakVerified = false;
+            g_liveReady = false;
+            g_liveReason = "برای فعال‌کردن Trailing در چالش جاری، Peak Equity تاریخی را وارد کن.";
+         }
+         SGVSet("trailModeSig", currentTrailModeSignature);
          SaveState();
       }
 
