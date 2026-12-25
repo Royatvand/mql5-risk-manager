@@ -102,7 +102,6 @@ string   g_liveReason = "", g_accountMode = "DEMO";
 string   g_protectionIssue = "";
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
-bool     g_warnDaily = false, g_warnTotal = false, g_warnRisk = false;
 
 //--- وضعیت ظاهر پنل
 int      g_px = 20, g_py = 24;       // گوشه بالا چپ پنل (پیکسل)
@@ -124,7 +123,7 @@ double   g_pl_ptsSL = 0, g_pl_ptsTP = 0;
 datetime g_pl_t0 = 0, g_pl_t1 = 0, g_pl_t2 = 0;
 string   g_pl_bad = "", g_pl_rule = "", g_msg = "";
 datetime g_msgT = 0;
-bool     g_fresh = false, g_recovering = false;
+bool     g_fresh = false;
 int      g_atr = INVALID_HANDLE;
 ulong    g_sel = 0;
 
@@ -540,11 +539,9 @@ void InitializeLiveChallenge()
    bool hasHistory = HasPriorTradingHistory(historyAvailable);
    bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
    g_manualFreshStart = (!importing && historyAvailable && !hasHistory && noOpenExposure);
-   g_recovering = true;
    double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_peak = (InpLivePeakEquity > 0) ? MathMax(InpLivePeakEquity, currentEquity) : currentEquity;
    g_blocked = 0;
-   g_warnDaily = g_warnTotal = g_warnRisk = false;
 
    if(!g_liveReady && g_liveReason == "")
    {
@@ -592,7 +589,7 @@ void ResetChallenge()
    // Explicit reset starts a genuinely new challenge from the current account balance.
    g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
    s_account = g_startBalance;
-   g_dayKey = 0; g_fresh = true; g_recovering = true;
+   g_dayKey = 0; g_fresh = true;
    g_manualFreshStart = true;
    g_dayRef = 0;
    g_dayRefVerified = true;
@@ -1231,7 +1228,7 @@ int TabItems(int tab, int &it[])
 {
    // 0..9 = ردیف عددی، 100+b = کلید روشن/خاموش
    int n = 0;
-   if(tab == 0){ int a[] = {0,15,1,2,3,4,5}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
+   if(tab == 0){ int a[] = {0,1,2,3,4,5}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 1){ int a[] = {8,9,7}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 2){ int a[] = {102,103,104}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 3){ int a[] = {106,107}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
@@ -1320,7 +1317,7 @@ void DrawSettings()
            "  |  Daily Loss Basis: " + (s_higher ? "Higher Equity/Balance" : "Balance"),
            PW - 22, y + 6, COL_TXT, 8, ANCHOR_RIGHT_UPPER, true);
       Lbl("n2", "Daily reset: " + StringFormat("%02d:00", s_reset) + " server time (از ورودی اکسپرت)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-      Lbl("n3", "نوع قوانین در ورودی‌های اکسپرت تنظیم می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n3", "Start Date و Daily reset فقط از ورودی‌های اکسپرت تعیین می‌شوند.", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
    if(g_tab == 1)
    {
@@ -2394,7 +2391,6 @@ void Redraw()
 
 void Update(bool refreshStats = true, bool drawPanel = true)
 {
-   if(!TerminalInfoInteger(TERMINAL_CONNECTED)) g_recovering = true;
    datetime now = TimeCurrent();
    c_bal = AccountInfoDouble(ACCOUNT_BALANCE);
    c_eq  = AccountInfoDouble(ACCOUNT_EQUITY);
@@ -2471,11 +2467,9 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       }
 
       g_fresh = false;
-      g_warnDaily = false;
       if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
       SaveState();
    }
-   g_recovering = false;
    if(c_eq > g_peak){ g_peak = c_eq; SGVSet("peak", g_peak); }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
@@ -3013,8 +3007,8 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
             if(NINT[i]) v = MathRound(v);
             NumSet(i, v);
             SaveSettings();
-            if(key == "reset") g_dayKey = 0;
-            if(key == "warn") { g_warnDaily = g_warnTotal = false; }
+            
+            if(key == "warn") {  }
          }
          else Print("PropFirmGuard: مقدار نامعتبر برای ", key);
          Update();
