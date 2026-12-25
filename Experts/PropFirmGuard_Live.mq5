@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.36 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.37 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.36"
+#property version   "1.37"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -1100,6 +1100,12 @@ bool EnforcePendingRisk()
       CalcRisk();
       CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
       openRisk = c_totalRisk;
+   }
+
+   if(openRisk + pendingRisk > totalLimit + 0.01 || c_noSL + pendingNoSL > 0)
+   {
+      SetProtectionFailure("پس از تلاش برای حذف سفارش‌های معلق، ریسک کل هنوز از سقف مجاز بیشتر است");
+      allOk = false;
    }
    return allOk;
 }
