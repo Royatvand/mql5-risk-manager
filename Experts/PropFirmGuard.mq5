@@ -1202,12 +1202,12 @@ void PlanLayout()
    ObjectSetInteger(0, PL + "hs", OBJPROP_COLOR, dn);
    ObjectSetInteger(0, PL + "he", OBJPROP_COLOR, Mix(bg, fg, 0.65));
 
-   //--- سطوح TP1 و TP2 (۱R و ۲R)
+   //--- سطوح پاداش تا 5R (نمایش سطح مقصد نیز مجاز است)
    double dist = MathAbs(g_pl_entry - g_pl_sl);
-   for(int k = 1; k <= 2; k++)
+   for(int k = 1; k <= 5; k++)
    {
       string lid = PL + "l" + IntegerToString(k), xid = PL + "x" + IntegerToString(k);
-      if(g_pl_rr > k + 0.05 && dist > 0 && g_pl_lots > 0)
+      if(g_pl_rr + 0.05 >= k && dist > 0 && g_pl_lots > 0)
       {
          double pr = NormalizeDouble(g_pl_dir > 0 ? g_pl_entry + k * dist : g_pl_entry - k * dist, _Digits);
          if(ObjectFind(0, lid) < 0)
