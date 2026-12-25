@@ -582,15 +582,18 @@ void InitializeLiveChallenge()
       hasHistory = HasPriorTradingHistory(historyAvailable);
       g_start = now;
       g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
-      g_liveReady = (g_startBalance > 0 && historyAvailable &&
-                     !hasHistory && noOpenExposure);
+      // A fresh challenge is never created silently on first attachment.
+      // This avoids treating an old challenge with expired terminal state as new.
+      g_liveReady = false;
 
       if(!historyAvailable)
-         g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع چالش تازه را تأیید کن.";
+         g_liveReason = "تاریخچه حساب در دسترس نیست؛ برای چالش قبلی، Start Balance و Start Date را وارد کن.";
       else if(hasHistory)
-         g_liveReason = "سابقه معامله پیدا شد؛ مبنای چالش را وارد کن یا شروع تازه را تأیید کن.";
+         g_liveReason = "سابقه معامله پیدا شد؛ اطلاعات شروع چالش را وارد کن.";
       else if(!noOpenExposure)
          g_liveReason = "برای شروع چالش تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.";
+      else
+         g_liveReason = "برای شروع چالش تازه از بالانس فعلی، دکمه شروع تازه را بزن؛ برای چالش فعال، Start Balance و Start Date را وارد کن.";
    }
    else
    {
@@ -640,12 +643,11 @@ void InitializeLiveChallenge()
    }
 
    g_fresh = !importing;
-   g_manualFreshStart = (!importing && historyAvailable &&
-                         !hasHistory && noOpenExposure);
+   g_manualFreshStart = false;
    g_peak = (InpLivePeakEquity > 0)
             ? MathMax(InpLivePeakEquity, AccountInfoDouble(ACCOUNT_EQUITY))
             : AccountInfoDouble(ACCOUNT_EQUITY);
-   bool importedPeakValid = (!s_trailing || !importing || InpLivePeakEquity > 0);
+   bool importedPeakValid = (importing ? (!s_trailing || InpLivePeakEquity > 0) : false);
    g_peakVerified = (g_peak > 0 && importedPeakValid);
    g_blocked = 0;
    g_protectionIssue = "";
@@ -3062,8 +3064,10 @@ int OnInit()
             g_liveReason = "سابقه معامله پیدا شد؛ اطلاعات شروع چالش را وارد کن.";
          else if(!hasImportedStart && !noOpenExposure)
             g_liveReason = "برای شروع تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.";
+         else if(!hasImportedStart && !hasHistory)
+            g_liveReason = "برای شروع چالش تازه از بالانس فعلی، دکمه شروع تازه را بزن؛ برای چالش فعال، Start Balance و Start Date را وارد کن.";
          else if(!hasImportedStart)
-            g_liveReason = "برای چالش قبلی، Start Balance و Start Date را وارد کن یا شروع تازه را تأیید کن.";
+            g_liveReason = "برای چالش قبلی، Start Balance و Start Date را وارد کن.";
          else if(s_trailing && (!g_peakVerified ||
                                   (!g_manualFreshStart && InpLivePeakEquity <= 0)))
             g_liveReason = g_manualFreshStart
