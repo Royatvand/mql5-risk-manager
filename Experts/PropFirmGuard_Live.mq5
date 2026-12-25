@@ -1,17 +1,25 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.00 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.10 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.00"
+#property version   "1.10"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
 CTrade trade;
 
-//--- مقادیر پیش‌فرض (بعد از اجرا همه از داخل پنل قابل تغییرند)
-input double InpAccountSize      = 100000;  // (فقط برای سازگاری) سرمایه از بالانس شروع چالش گرفته می‌شود
+//--- تنظیمات چالش Live
+// برای شروع چالش جدید، این سه مقدار را صفر بگذارید.
+// برای اتصال به چالش در حال اجرا، بالانس اولیه و تاریخ شروع را وارد کنید.
+// اگر Trailing فعال است، بالاترین Equity ثبت‌شده از ابتدای چالش را نیز وارد کنید.
+input double   InpLiveStartBalance = 0.0; // 0 = بالانس فعلی برای چالش تازه
+input datetime InpLiveStartDate    = 0;   // زمان سرور بروکر؛ 0 = همین لحظه برای چالش تازه
+input double   InpLivePeakEquity   = 0.0; // سقف Equity قبلی؛ برای چالش موجود با Trailing الزامی
+
+//--- مقادیر پیش‌فرض قوانین (بعد از اجرا از پنل قابل تغییرند)
+input double InpAccountSize      = 100000;  // فقط برای سازگاری با نسخه قبلی
 input double InpDailyLossPct     = 5.0;     // حداکثر زیان روزانه %  (0 = خاموش)
 input double InpMaxLossPct       = 10.0;    // حداکثر افت کل %  (0 = خاموش)
 input double InpProfitTargetPct  = 10.0;    // تارگت سود %  (0 = خاموش)
@@ -26,7 +34,7 @@ input bool   InpAutoClose        = true;    // بستن خودکار پس از �
 input bool   InpUnblockNextDay   = true;    // رفع مسدودی زیان روزانه در روز بعد
 input bool   InpStopOnPass       = true;    // توقف معامله پس از موفقیت
 input double InpWarnPct          = 70.0;    // هشدار در این درصد از حد مجاز
-input bool   InpAlerts           = true;    // هشدار Alert
+input bool   InpAlerts           = false;   // در Live Edition اعلان صوتی/پاپ‌آپ غیرفعال است
 input long   InpMagic            = 5150150; // مجیک نامبر معاملات پنل
 
 //--- تنظیمات زنده (قابل ویرایش از پنل)
@@ -69,6 +77,8 @@ void   GVSet(string n, double v);
 double SGVGet(string n, double def);
 void   SGVSet(string n, double v);
 string AccountScope();
+double LiveBaselineSignature();
+void   InitializeLiveChallenge();
 void   SetFillingFor(string sym);
 
 ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGROUND, CHART_COLOR_GRID,
@@ -82,6 +92,8 @@ string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
+bool     g_liveReady = true, g_realAccount = false;
+string   g_liveReason = "", g_accountMode = "DEMO";
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
 bool     g_warnDaily = false, g_warnTotal = false, g_warnRisk = false;
@@ -328,7 +340,7 @@ void LoadDefaults()
    s_mindays=InpMinTradingDays; s_maxdays=InpMaxDays; s_reset=InpResetHour; s_warn=InpWarnPct;
    s_mfloat=InpMaxFloatRiskPct; s_mtrade=InpMaxTradeRiskPct;
    s_trailing=InpTrailing; s_higher=InpDailyFromHigher; s_auto=InpAutoClose;
-   s_unblock=InpUnblockNextDay; s_stop=InpStopOnPass; s_alerts=InpAlerts;
+   s_unblock=InpUnblockNextDay; s_stop=InpStopOnPass; s_alerts=false;
    s_grid=true; s_tv=true; s_floatEnabled=(InpMaxFloatRiskPct > 0);
    s_riskpct=1.0; s_lot=0.10; s_rr=2.0; s_atrm=1.0; s_part=10; s_rmode=true; s_rbase=false;
 }
@@ -342,10 +354,18 @@ void SaveSettings()
 void LoadSettings()
 {
    LoadDefaults();
-   if(!GlobalVariableCheck(P+"s_inited")){ SaveSettings(); return; }
+   if(!GlobalVariableCheck(P+"s_inited"))
+   {
+      s_alerts = false;
+      SaveSettings();
+      return;
+   }
    for(int i=0;i<15;i++) NumSet(i, GVGet("s_"+NKEY[i], NumGet(i)));
    for(int i=0;i<10;i++) BoolSet(i, GVGet("s_"+BKEY[i], BoolGet(i) ? 1 : 0) > 0.5);
    s_floatEnabled = GVGet("s_floatEnabled", s_mfloat > 0 ? 1 : 0) > 0.5;
+   // Live Edition is intentionally silent even if old settings had alerts enabled.
+   s_alerts = false;
+   GVSet("s_alerts", 0);
 }
 
 void SaveState()
@@ -353,6 +373,7 @@ void SaveState()
    SGVSet("start", (double)g_start); SGVSet("startBalance", g_startBalance);
    SGVSet("dayKey", (double)g_dayKey);
    SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("blocked", g_blocked);
+   SGVSet("liveReady", g_liveReady ? 1 : 0);
 }
 void LoadState()
 {
@@ -370,17 +391,81 @@ void LoadState()
    g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
    g_peak    = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
    g_blocked = (int)SGVGet("blocked", 0);
+   g_liveReady = SGVGet("liveReady", 1) > 0.5;
+   g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
 }
+
+// Hash the three import values. Changing them intentionally re-imports the challenge,
+// while normal restarts keep the persisted peak, block status and daily state.
+double LiveBaselineSignature()
+{
+   string raw = DoubleToString(InpLiveStartBalance, 8) + "|" +
+                IntegerToString((long)InpLiveStartDate) + "|" +
+                DoubleToString(InpLivePeakEquity, 8);
+   ulong hash = 0;
+   for(int i = 0; i < StringLen(raw); i++)
+      hash = (hash * 131 + (ulong)StringGetCharacter(raw, i)) % 2147483647;
+   return (double)hash;
+}
+
+void InitializeLiveChallenge()
+{
+   datetime now = TimeCurrent();
+   bool importing = (InpLiveStartBalance > 0 || InpLiveStartDate > 0 || InpLivePeakEquity > 0);
+   bool balanceValid = (InpLiveStartBalance > 0);
+   bool dateValid = (InpLiveStartDate > 0 && InpLiveStartDate <= now);
+
+   if(!importing)
+   {
+      // Fresh challenge: capture the actual balance and equity at first attachment.
+      g_start = now;
+      g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
+      g_liveReady = (g_startBalance > 0);
+   }
+   else
+   {
+      g_start = dateValid ? InpLiveStartDate : now;
+      g_startBalance = balanceValid ? InpLiveStartBalance : AccountInfoDouble(ACCOUNT_BALANCE);
+      g_liveReady = (balanceValid && dateValid && (!s_trailing || InpLivePeakEquity > 0));
+   }
+
+   s_account = g_startBalance;
+   g_dayKey = 0;
+   g_dayRef = 0;
+   g_fresh = !importing;
+   g_recovering = true;
+   double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_peak = (InpLivePeakEquity > 0) ? MathMax(InpLivePeakEquity, currentEquity) : currentEquity;
+   g_blocked = 0;
+   g_warnDaily = g_warnTotal = g_warnRisk = false;
+
+   if(!g_liveReady)
+   {
+      if(!balanceValid || !dateValid)
+         g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
+      else
+         g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
+   }
+   else g_liveReason = "";
+
+   SGVSet("baselineSig", LiveBaselineSignature());
+   SaveState();
+}
+
 void ResetChallenge()
 {
    g_start = TimeCurrent();
-   // در شروع/ریست چالش، بالانس واقعی حساب مبنای تمام محاسبات می‌شود.
+   // Explicit reset starts a genuinely new challenge from the current account balance.
    g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
    s_account = g_startBalance;
-   g_dayKey = 0; g_fresh = true;
+   g_dayKey = 0; g_fresh = true; g_recovering = true;
+   g_dayRef = 0;
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
    g_blocked = 0;
+   g_liveReady = (g_startBalance > 0);
+   g_liveReason = g_liveReady ? "" : "بالانس حساب برای شروع چالش معتبر نیست.";
    g_warnDaily = g_warnTotal = g_warnRisk = false;
+   SGVSet("baselineSig", LiveBaselineSignature());
    SaveState();
 }
 
@@ -772,6 +857,20 @@ void Tile(string id, int rx, int ry, int w, int h, string label, string value, c
 void GetStatus(string &st, color &sc, string &sh)
 {
    bool dEn = s_daily > 0, tEn = s_max > 0;
+   if(!g_liveReady)
+   {
+      st = g_liveReason;
+      sh = "Setup Required";
+      sc = cWarn;
+      return;
+   }
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+   {
+      st = "اتصال به سرور معاملاتی برقرار نیست";
+      sh = "Offline";
+      sc = cWarn;
+      return;
+   }
    switch(g_blocked)
    {
       case 1:  st = "نقض زیان روزانه - معامله مسدود"; sh = "نقض روزانه";    sc = cDown; return;
@@ -797,6 +896,7 @@ void DrawFrame(int H, string title)
    Rect("acc", 1, HDR_H - 3, PW - 2, 2, sc, sc);
    //--- نام اکسپرت + نقطه وضعیت (سبز = فعال، نارنجی = خطر، قرمز = نقض)
    Lbl("title", "PropFirmGuard", 14, 9, COL_TXT, 11, ANCHOR_LEFT_UPPER, true);
+   Lbl("mode", g_accountMode, 157, 15, g_realAccount ? cWarn : cInfo, 8, ANCHOR_LEFT_UPPER, true);
    int dx = 14 + 118;
    Rect("dotbg", dx, 8, 22, 20, Tint(sc), Tint(sc));
    ObjectSetString(0, P + "dotbg", OBJPROP_TOOLTIP, st);
@@ -838,7 +938,7 @@ int TabItems(int tab, int &it[])
    int n = 0;
    if(tab == 0){ int a[] = {0,15,1,2,3,4,5,6,100,101}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 1){ int a[] = {8,9,7}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
-   else if(tab == 2){ int a[] = {102,103,104,105}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
+   else if(tab == 2){ int a[] = {102,103,104}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 3){ int a[] = {106,107}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else { int a[] = {108,10,11,12,13,14,109}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    return n;
@@ -932,7 +1032,8 @@ void DrawSettings()
    if(g_tab == 4)
    {
       Lbl("n1", "حجم از روی فاصله ورود تا SL و ارزش واقعی پوینت محاسبه می‌شود", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-      Lbl("n2", "SL پیش‌فرض = ATR × ضریب، و TP = R/R × فاصله SL (روی چارت قابل کشیدن)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "برای چالش قبلی، بالانس و تاریخ شروع را در ورودی‌های اکسپرت وارد کن.", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n3", "در حالت Trailing، بالاترین Equity قبلی نیز باید وارد شود؛ بدون آن Live فعال نمی‌شود.", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
 
    int by = HDR_H + 8 + 38 + 10 * rowH + 8;
@@ -1094,6 +1195,8 @@ void SetFillingFor(string sym)
 //--- بررسی قوانین پراپ برای یک ریسک جدید (رشته خالی = مشکلی نیست)
 string RuleCheck(double risk)
 {
+   if(!g_liveReady) return "ابتدا اطلاعات شروع چالش Live را تکمیل و اکسپرت را دوباره راه‌اندازی کن.";
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED)) return "اتصال سرور برقرار نیست؛ سفارش ارسال نمی‌شود.";
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
    if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
 
@@ -1519,6 +1622,16 @@ void PlanDragEnd()
 void PlaceOrder()
 {
    if(!g_pl_on) return;
+   if(!g_liveReady){ Msg("اطلاعات شروع چالش Live کامل نیست."); return; }
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED)){ Msg("اتصال سرور برقرار نیست."); return; }
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
+      !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) ||
+      !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
+   {
+      Msg("مجوز معامله برای اکسپرت فعال نیست.");
+      return;
+   }
+   trade.SetAsyncMode(false);
    CalcRisk();
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(!g_pl_pend)
@@ -1530,6 +1643,21 @@ void PlaceOrder()
    PlanCalc();
    if(g_pl_bad != ""){ Msg(g_pl_bad); return; }
    if(g_pl_rule != ""){ Msg("رد شد: " + g_pl_rule); return; }
+
+   // Pre-check available margin in account currency before sending a live request.
+   double requiredMargin = 0;
+   ENUM_ORDER_TYPE marginType = g_pl_dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   if(!OrderCalcMargin(marginType, _Symbol, g_pl_lots, g_pl_entry, requiredMargin))
+   {
+      Msg("محاسبه مارجین سفارش ممکن نشد.");
+      return;
+   }
+   if(requiredMargin > AccountInfoDouble(ACCOUNT_MARGIN_FREE))
+   {
+      Msg("مارجین آزاد برای این سفارش کافی نیست.");
+      return;
+   }
+
    if(!g_pl_pend) SetFillingFor(_Symbol);
    else trade.SetTypeFilling(ORDER_FILLING_RETURN);
    trade.SetExpertMagicNumber(InpMagic);
@@ -1949,7 +2077,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    c_elapsed = (int)((now - g_start) / 86400);
 
    //--- نقض و موفقیت
-   if(g_blocked == 0 || g_blocked == 3)
+   if(g_liveReady && (g_blocked == 0 || g_blocked == 3))
    {
       if(tEn && totalLeft <= 0 && g_blocked != 2)
       {
@@ -1964,23 +2092,23 @@ void Update(bool refreshStats = true, bool drawPanel = true)
          if(s_alerts) Alert("PropFirmGuard: حد زیان روزانه نقض شد!");
       }
    }
-   if(g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
+   if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
    {
       g_blocked = 3; SaveState();
       if(s_alerts) Alert("PropFirmGuard: تبریک! تارگت سود و حداقل روز معاملاتی کامل شد.");
    }
-   if(g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
+   if(g_liveReady && g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
    {
       g_blocked = 4; SaveState();
       if(s_alerts) Alert("PropFirmGuard: مهلت چالش تمام شد.");
    }
 
    //--- مسدودی
-   if(s_auto && (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 || (g_blocked == 3 && s_stop)))
+   if(g_liveReady && s_auto && (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 || (g_blocked == 3 && s_stop)))
       if(PositionsTotal() > 0 || OrdersTotal() > 0) CloseEverything();
 
    //--- ریسک شناور
-   if(g_blocked == 0) EnforceRisk();
+   if(g_liveReady && g_blocked == 0) EnforceRisk();
    CalcRisk();
 
    //--- هشدارها
@@ -2016,18 +2144,32 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   ENUM_ACCOUNT_TRADE_MODE accountMode = (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   g_realAccount = (accountMode == ACCOUNT_TRADE_MODE_REAL);
+   if(accountMode == ACCOUNT_TRADE_MODE_REAL) g_accountMode = "LIVE";
+   else if(accountMode == ACCOUNT_TRADE_MODE_CONTEST) g_accountMode = "CONTEST";
+   else g_accountMode = "DEMO TEST";
+
    P  = "PG_"  + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
    PS = "PGS_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + AccountScope() + "_";
    PL = "PGP_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
    g_atr = iATR(_Symbol, _Period, 14);
+   trade.SetAsyncMode(false);
    LoadSettings();
-   if(!GlobalVariableCheck(PS + "start"))
+
+   double baselineSignature = LiveBaselineSignature();
+   bool hasSavedState = GlobalVariableCheck(PS + "start");
+   bool hasSignature = GlobalVariableCheck(PS + "baselineSig");
+   bool baselineInputsChanged = hasSavedState && hasSignature &&
+      MathAbs(SGVGet("baselineSig", -1) - baselineSignature) > 0.5;
+
+   if(!hasSavedState || baselineInputsChanged)
+      InitializeLiveChallenge();
+   else
    {
-      // اولین اتصال: ResetChallenge بالانس واقعی همین لحظه را ثبت می‌کند.
-      // سرمایه شروع نباید با بالانس ابتدای روز جایگزین شود.
-      ResetChallenge();
+      LoadState();
+      if(!hasSignature) SGVSet("baselineSig", baselineSignature);
    }
-   else LoadState();
    // Keep persisted day key so daily-unblock logic survives terminal restarts.
    g_recovering = true;
    LoadLayout();
