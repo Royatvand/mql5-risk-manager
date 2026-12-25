@@ -623,7 +623,9 @@ void RefreshLiveReadiness()
    else if(!startValid)
       g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
    else if(!peakValid)
-      g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
+      g_liveReason = g_manualFreshStart
+         ? "Peak ذخیره‌شدهٔ چالش تازه پیدا نشد؛ در حساب خالی، چالش را دوباره از همین لحظه شروع کن."
+         : "Peak Equity قبلی چالش را در ورودی Live وارد کن.";
    else
       g_liveReason = s_higher
          ? "Daily Max Balance/Equity روز جاری لازم است."
@@ -1490,7 +1492,10 @@ void DrawStatus()
       }
       if(!peakSetupValid)
       {
-         Lbl("setup_peak","برای Trailing، بالاترین Equity قبلی را نیز وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+         string peakHelp = g_manualFreshStart
+            ? "Peak ذخیره‌شده پیدا نشد؛ حساب را خالی کن و چالش را دوباره شروع کن."
+            : "برای Trailing، Peak Equity تاریخی را در ورودی‌های اکسپرت وارد کن.";
+         Lbl("setup_peak",peakHelp,PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
          sy+=22;
       }
       if(!dailySetupValid)
@@ -2839,7 +2844,8 @@ int OnInit()
          SGVSet("dailyRefSig", dailyRefSignature);
          datetime todayKey = DayStart(TimeCurrent());
          double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
-         if(!g_dailyReferenceMustChange && !g_manualFreshStart &&
+         if(!g_dailyReferenceMustChange &&
+            (!g_manualFreshStart || dailyRefInputsChanged) &&
             dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
             InpLiveDailyReferenceDate <= TimeCurrent() &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
@@ -2889,7 +2895,9 @@ int OnInit()
             g_liveReason = "برای چالش قبلی، Start Balance و Start Date را وارد کن یا شروع تازه را تأیید کن.";
          else if(s_trailing && (!g_peakVerified ||
                                   (!g_manualFreshStart && InpLivePeakEquity <= 0)))
-            g_liveReason = "Peak Equity معتبر نیست؛ قله تاریخی را وارد کن.";
+            g_liveReason = g_manualFreshStart
+               ? "Peak ذخیره‌شدهٔ چالش تازه پیدا نشد؛ در حساب خالی، چالش را دوباره از همین لحظه شروع کن."
+               : "Peak Equity معتبر نیست؛ قله تاریخی را وارد کن.";
          else
             g_liveReason = s_higher
                ? "Daily Max Balance/Equity روز جاری لازم است."
