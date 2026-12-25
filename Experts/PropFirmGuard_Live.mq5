@@ -2161,7 +2161,11 @@ bool ClosePct(ulong ticket, double pct)
       bool fullSent = trade.PositionClose(ticket);
       uint fullCode = trade.ResultRetcode();
       if(fullSent && (fullCode == TRADE_RETCODE_DONE || fullCode == TRADE_RETCODE_DONE_PARTIAL))
-         return true;
+      {
+         if(!PositionSelectByTicket(ticket)) return true;
+         Msg("فقط بخشی از حجم بسته شد؛ باقی‌ماندهٔ پوزیشن هنوز باز است.");
+         return false;
+      }
       Msg("خطا: " + trade.ResultRetcodeDescription());
       return false;
    }
@@ -2250,7 +2254,11 @@ void ActClose(ulong t)
    SetFillingFor(PositionGetString(POSITION_SYMBOL));
    bool sent = trade.PositionClose(t);
    uint rc = trade.ResultRetcode();
-   if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL)) Msg("معامله بسته شد");
+   if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL))
+   {
+      if(!PositionSelectByTicket(t)) Msg("معامله بسته شد");
+      else Msg("بخشی از حجم بسته شد؛ باقی‌ماندهٔ پوزیشن هنوز باز است.");
+   }
    else Msg("خطا: " + trade.ResultRetcodeDescription());
 }
 
