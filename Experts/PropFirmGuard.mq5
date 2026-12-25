@@ -3,6 +3,7 @@
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
+#property link      "https://chartmasters.top"
 #property version   "6.40"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
@@ -909,11 +910,11 @@ void DrawStatus()
    int gap=8, cw=(PW-24-gap)/2, xR=12+cw+gap;
    double dRatio=dEn && c_dailyLimit>0 ? c_dailyLoss/c_dailyLimit : 0;
    double tRatio=tEn ? c_ddRatio : 0;
-   CompactStatusCard("cd",12,130,cw,62,"زیان روزانه",
+   CompactStatusCard("cd",12,130,cw,62,"Daily Drawdown",
       dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2) : "بدون محدودیت",
       dEn ? DoubleToString(dRatio*100,0)+"%" : "OFF",
       dRatio,dEn?RatioColor(dRatio):COL_MUTED,dEn);
-   CompactStatusCard("ct",xR,130,cw,62,"افت کل"+string(s_trailing?" شناور":" ثابت"),
+   CompactStatusCard("ct",xR,130,cw,62,"Max Drawdown"+string(s_trailing?" (Trailing)":" (Fixed)"),
       tEn ? Money(c_ddUsed,2)+" / "+Money(c_ddLimit,2) : "بدون محدودیت",
       tEn ? DoubleToString(c_ddRatio*100,0)+"%" : "OFF",
       tRatio,tEn?RatioColor(tRatio):COL_MUTED,tEn);
