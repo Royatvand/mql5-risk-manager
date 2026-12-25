@@ -1177,6 +1177,7 @@ bool EnforceRisk()
       {
          g_protectionFailurePending = false;
          SaveState();
+         GlobalVariablesFlush();
       }
    }
    return allOk;
