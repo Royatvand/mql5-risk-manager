@@ -456,13 +456,16 @@ void InitializeLiveChallenge()
       // Do not assume the account is fresh if history cannot be queried.
       bool historyAvailable = false;
       bool hasHistory = HasPriorTradingHistory(historyAvailable);
+      bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
       g_start = now;
       g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
-      g_liveReady = (g_startBalance > 0 && historyAvailable && !hasHistory);
+      g_liveReady = (g_startBalance > 0 && historyAvailable && !hasHistory && noOpenExposure);
       if(!historyAvailable)
          g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع چالش تازه را تأیید کن.";
       else if(hasHistory)
          g_liveReason = "سابقه معامله پیدا شد؛ مبنای چالش را وارد کن یا شروع تازه را تأیید کن.";
+      else if(!noOpenExposure)
+         g_liveReason = "برای شروع چالش تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.";
    }
    else
    {
@@ -500,7 +503,8 @@ void InitializeLiveChallenge()
    g_fresh = !importing;
    bool historyAvailable = false;
    bool hasHistory = HasPriorTradingHistory(historyAvailable);
-   g_manualFreshStart = (!importing && historyAvailable && !hasHistory);
+   bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
+   g_manualFreshStart = (!importing && historyAvailable && !hasHistory && noOpenExposure);
    g_recovering = true;
    double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_peak = (InpLivePeakEquity > 0) ? MathMax(InpLivePeakEquity, currentEquity) : currentEquity;
@@ -2497,9 +2501,11 @@ int OnInit()
    else g_accountMode = "DEMO TEST";
 
    // Separate Global Variables and chart objects from Practice Edition.
-   P  = "PGL_"  + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
-   PS = "PGSL_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + AccountScope() + "_";
-   PL = "PGPL_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
+   string accountScope = AccountScope();
+   string accountLogin = (string)AccountInfoInteger(ACCOUNT_LOGIN);
+   P  = "PGL_"  + accountLogin + "_" + accountScope + "_";
+   PS = "PGSL_" + accountLogin + "_" + accountScope + "_";
+   PL = "PGPL_" + accountLogin + "_" + accountScope + "_";
    g_atr = iATR(_Symbol, _Period, 14);
    trade.SetAsyncMode(false);
    LoadSettings();
@@ -2756,6 +2762,12 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
        }
        else if(k == "btn_reset")
       {
+         if(PositionsTotal() > 0 || OrdersTotal() > 0)
+         {
+            Msg("برای شروع چالش تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.");
+            Redraw();
+            return;
+         }
          if(MessageBox("این کار چالش فعلی را از همین لحظه و با بالانس فعلی شروع می‌کند. اگر می‌خواهی چالش قبلی را ادامه دهی، Cancel کن و Start Balance و Start Date را در ورودی‌های اکسپرت وارد کن.", "PropFirmGuard Live", MB_YESNO | MB_ICONWARNING) == IDYES)
          { ResetChallenge(); Update(); Redraw(); }
       }
