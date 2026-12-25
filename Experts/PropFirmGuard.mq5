@@ -920,10 +920,10 @@ void DrawStatus()
    PW = PWM; g_bfs = 9;
    bool dEn = s_daily > 0, tEn = s_max > 0;
    double riskLimit = (s_floatEnabled && s_mfloat > 0) ? s_account * s_mfloat / 100.0 : 0;
-   int H = g_min ? HDR_H : 356 + MT;
+   int H = g_min ? HDR_H : 356;
    DrawFrame(H, "شبیه‌ساز قوانین پراپ فرم");
    if(g_min){ ChartRedraw(); return; }
-   MainTabs(); g_yoff = MT;
+   MainTabs(); g_yoff = 0;
 
    string st, sh; color sc; GetStatus(st, sc, sh);
    double pl = c_eq - s_account, plPct = s_account > 0 ? pl / s_account * 100.0 : 0;
