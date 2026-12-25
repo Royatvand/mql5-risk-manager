@@ -2965,7 +2965,10 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
 
       if(k == "btn_close")
       {
-         if(MessageBox("با بستن پنل، اکسپرت از چارت حذف می‌شود و قوانین پراپ دیگر اعمال نمی‌شود. ادامه می‌دهی؟", "PropFirmGuard", MB_YESNO | MB_ICONWARNING) == IDYES)
+         string removeWarning = "با حذف اکسپرت از چارت، پایش و اعمال قوانین پراپ متوقف می‌شود. ادامه می‌دهی؟";
+         if(g_fullClosePending || g_protectionIssue != "")
+            removeWarning = "هشدار مهم: عملیات حفاظتی کامل نشده یا خطای حفاظتی وجود دارد. حذف اکسپرت، تلاش‌های بعدی برای مدیریت/بستن معاملات را متوقف می‌کند. ابتدا وضعیت معاملات باز را بررسی کن. با این حال حذف شود؟";
+         if(MessageBox(removeWarning, "PropFirmGuard Live", MB_YESNO | MB_ICONWARNING) == IDYES)
             ExpertRemove();
       }
       else if(k == "btn_min"){ g_min = !g_min; ClampPanel(); SaveLayout(); Redraw(); }
