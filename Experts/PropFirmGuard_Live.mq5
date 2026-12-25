@@ -426,10 +426,12 @@ double LiveDailyReferenceSignature()
    return (double)hash;
 }
 
-bool HasPriorTradingHistory()
+bool HasPriorTradingHistory(bool &historyAvailable)
 {
+   historyAvailable = false;
    datetime now = TimeCurrent();
    if(!HistorySelect(now - 365 * 86400, now)) return false;
+   historyAvailable = true;
    for(int i = 0; i < HistoryDealsTotal(); i++)
    {
       ulong deal = HistoryDealGetTicket(i);
@@ -450,14 +452,16 @@ void InitializeLiveChallenge()
    if(!importing)
    {
       // Fresh challenge: capture the actual balance and equity at first attachment.
+      // Do not assume the account is fresh if history cannot be queried.
+      bool historyAvailable = false;
+      bool hasHistory = HasPriorTradingHistory(historyAvailable);
       g_start = now;
       g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
-      g_liveReady = (g_startBalance > 0);
-      if(g_liveReady && HasPriorTradingHistory())
-      {
-         g_liveReady = false;
-         g_liveReason = "سابقه معامله پیدا شد؛ مبنای چالش را وارد کن.";
-      }
+      g_liveReady = (g_startBalance > 0 && historyAvailable && !hasHistory);
+      if(!historyAvailable)
+         g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع چالش تازه را تأیید کن.";
+      else if(hasHistory)
+         g_liveReason = "سابقه معامله پیدا شد؛ مبنای چالش را وارد کن یا شروع تازه را تأیید کن.";
    }
    else
    {
@@ -485,7 +489,9 @@ void InitializeLiveChallenge()
       g_dayRefVerified = true;
    }
    g_fresh = !importing;
-   g_manualFreshStart = (!importing && !HasPriorTradingHistory());
+   bool historyAvailable = false;
+   bool hasHistory = HasPriorTradingHistory(historyAvailable);
+   g_manualFreshStart = (!importing && historyAvailable && !hasHistory);
    g_recovering = true;
    double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_peak = (InpLivePeakEquity > 0) ? MathMax(InpLivePeakEquity, currentEquity) : currentEquity;
@@ -543,12 +549,13 @@ void ResetChallenge()
    g_dayKey = 0; g_fresh = true; g_recovering = true;
    g_manualFreshStart = true;
    g_dayRef = 0;
+   g_dayRefVerified = true;
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
    g_blocked = 0;
    g_liveReady = (g_startBalance > 0);
    g_liveReason = g_liveReady ? "" : "بالانس حساب برای شروع چالش معتبر نیست.";
    g_warnDaily = g_warnTotal = g_warnRisk = false;
-   SGVSet("baselineSig", LiveBaselineSignature());
+   SGVSet("baselineSigV2", LiveBaselineSignature());
    SaveState();
 }
 
@@ -2206,6 +2213,7 @@ void Redraw()
 
 void Update(bool refreshStats = true, bool drawPanel = true)
 {
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED)) g_recovering = true;
    datetime now = TimeCurrent();
    c_bal = AccountInfoDouble(ACCOUNT_BALANCE);
    c_eq  = AccountInfoDouble(ACCOUNT_EQUITY);
@@ -2265,6 +2273,11 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       g_liveReason = "مرجع Equity روز جاری تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن.";
       SaveState();
    }
+   else if(!g_liveReady)
+   {
+      // Re-enable protection automatically once the required baseline is verified.
+      RefreshLiveReadiness();
+   }
 
    //--- زیان روزانه
    c_dailyLimit = s_account * s_daily / 100.0;
@@ -2309,7 +2322,8 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
       }
    }
-   if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
+   if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target &&
+      c_tdays >= (int)s_mindays && PositionsTotal() == 0 && OrdersTotal() == 0)
    {
       g_blocked = 3; SaveState();
 
@@ -2322,7 +2336,11 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    //--- مسدودی
    if(g_liveReady && s_auto && (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 || (g_blocked == 3 && s_stop)))
-      if(PositionsTotal() > 0 || OrdersTotal() > 0) CloseEverything();
+      if(TerminalInfoInteger(TERMINAL_CONNECTED) &&
+         TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) &&
+         AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) &&
+         AccountInfoInteger(ACCOUNT_TRADE_EXPERT) &&
+         (PositionsTotal() > 0 || OrdersTotal() > 0)) CloseEverything();
 
    //--- ریسک شناور
    if(g_liveReady && g_blocked == 0) EnforceRisk();
@@ -2330,7 +2348,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
    if(g_msg != "" && TimeLocal() - g_msgT > 12) g_msg = "";
-   TrailTick();
+   if(g_liveReady) TrailTick();
    PlanTick();
 
    if(drawPanel && !g_drag && g_pl_drag == 0)
@@ -2409,10 +2427,13 @@ int OnInit()
       bool dailyRefValid = (InpLiveDailyReferenceEquity > 0 &&
                             InpLiveDailyReferenceDate > 0 &&
                             DayStart(InpLiveDailyReferenceDate) == DayStart(TimeCurrent()));
+      bool historyAvailable = false;
+      bool hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = g_manualFreshStart ||
-                        (!hasImportedStart ? !HasPriorTradingHistory()
+                        (!hasImportedStart ? (historyAvailable && !hasHistory)
                          : ((!s_trailing || InpLivePeakEquity > 0) &&
-                            (!s_higher || (dailyRefValid && g_dayRefVerified))));
+                            (!s_higher || (dailyRefValid && g_dayRefVerified &&
+                                            g_dayKey == DayStart(TimeCurrent())))));
       if(setupReady && !g_liveReady)
       {
          g_liveReady = true;
@@ -2642,7 +2663,11 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
             if(BKEY[i] == key)
             {
                BoolSet(i, !BoolGet(i));
-               if(key == "higher") g_dayKey = 0;
+               if(key == "higher")
+               {
+                  g_dayKey = 0;
+                  if(s_higher && !g_manualFreshStart) g_dayRefVerified = false;
+               }
                if(key == "trail" || key == "higher") RefreshLiveReadiness();
                SaveSettings();
                if(key == "grid" || key == "tv") ApplyChart();
