@@ -2765,7 +2765,7 @@ int OnInit()
 
       // A supplied historical peak restores confidence and may raise the
       // stored watermark without resetting the challenge or removing a block.
-      if(InpLivePeakEquity > 0)
+      if(!g_manualFreshStart && InpLivePeakEquity > 0)
       {
          if(InpLivePeakEquity > g_peak) g_peak = InpLivePeakEquity;
          g_peakVerified = (g_peak > 0);
