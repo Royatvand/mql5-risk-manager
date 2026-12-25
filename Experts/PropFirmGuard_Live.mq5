@@ -81,6 +81,7 @@ double SGVGet(string n, double def);
 void   SGVSet(string n, double v);
 string AccountScope();
 double LiveBaselineSignature();
+bool   BalAtDayStart(datetime ds, double &bal);
 void   InitializeLiveChallenge();
 void   SetFillingFor(string sym);
 
@@ -506,6 +507,8 @@ void InitializeLiveChallenge()
       double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
       bool dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
                             DayStart(InpLiveDailyReferenceDate) == DayStart(now));
+      if(!s_higher && !dailyRefValid)
+         dailyRefValid = BalAtDayStart(DayStart(now), dailyReference);
       g_liveReady = (balanceValid && dateValid && (!s_trailing || InpLivePeakEquity > 0) &&
                      dailyRefValid);
    }
@@ -520,6 +523,8 @@ void InitializeLiveChallenge()
       double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
       bool dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
                             DayStart(InpLiveDailyReferenceDate) == DayStart(now));
+      if(!s_higher && !dailyRefValid)
+         dailyRefValid = BalAtDayStart(DayStart(now), dailyReference);
       SGVSet("dayEq", dailyRefValid ? dailyReference : 0);
       SGVSet("dayEqKey", dailyRefValid ? (double)DayStart(now) : 0);
       if(dailyRefValid)
@@ -575,7 +580,9 @@ void RefreshLiveReadiness()
    else if(!peakValid)
       g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
    else
-      g_liveReason = "Daily Reference Equity روز جاری لازم است.";
+      g_liveReason = s_higher
+         ? "Daily Reference Equity روز جاری لازم است."
+         : "Daily Reference Balance قابل بازیابی نیست؛ مقدار و تاریخ را وارد کن.";
    SaveState();
 }
 
