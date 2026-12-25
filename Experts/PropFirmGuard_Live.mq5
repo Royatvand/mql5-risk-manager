@@ -103,6 +103,7 @@ bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_peakVerified = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
 string   g_protectionIssue = "";
+bool     g_protectionFailurePending = false;
 bool     g_fullClosePending = false;
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
@@ -445,6 +446,7 @@ void SaveState()
    SGVSet("dayRefOk", g_dayRefVerified ? 1 : 0);
    SGVSet("dayRefNeed", g_dailyReferenceMustChange ? 1 : 0);
    SGVSet("closePending", g_fullClosePending ? 1 : 0);
+   SGVSet("protFail", g_protectionFailurePending ? 1 : 0);
 }
 void LoadState()
 {
@@ -488,6 +490,9 @@ void LoadState()
    g_dayRefVerified = SGVGetCompat("dayRefOk", "dayRefVerified", 0) > 0.5;
    g_dailyReferenceMustChange = SGVGetCompat("dayRefNeed", "dailyReferenceMustChange", 0) > 0.5;
    g_fullClosePending = SGVGetCompat("closePending", "fullClosePending", 0) > 0.5;
+   g_protectionFailurePending = SGVGet("protFail", 0) > 0.5;
+   if(g_protectionFailurePending && g_protectionIssue == "")
+      g_protectionIssue = "خطای حفاظتی از اجرای قبلی ثبت شده؛ وضعیت پوزیشن‌ها و سفارش‌ها را بررسی کن.";
    if(!hasStartBalance)
       g_liveReason = "سرمایه شروع ذخیره نشده؛ Start Balance و Start Date معتبر را وارد کن.";
    else
@@ -700,6 +705,7 @@ void ResetChallenge()
    SGVSet("dayEq", 0);
    SGVSet("dayEqKey", 0);
    g_protectionIssue = "";
+   g_protectionFailurePending = false;
    g_fullClosePending = false;
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
    g_peakVerified = (g_peak > 0);
@@ -843,6 +849,11 @@ bool TradeRequestSucceeded(bool sent)
 void SetProtectionFailure(string action)
 {
    g_protectionIssue = action + ": " + trade.ResultRetcodeDescription();
+   if(!g_protectionFailurePending)
+   {
+      g_protectionFailurePending = true;
+      SaveState();
+   }
 }
 
 bool CloseEverything()
@@ -883,8 +894,12 @@ bool CloseEverything()
       allOk = false;
    }
    g_fullClosePending = !allOk;
+   if(allOk)
+   {
+      g_protectionIssue = "";
+      g_protectionFailurePending = false;
+   }
    SaveState();
-   if(allOk) g_protectionIssue = "";
    return allOk;
 }
 
@@ -1145,7 +1160,15 @@ bool EnforceRisk()
          CalcRisk();
       }
    }
-   if(allOk) g_protectionIssue = "";
+   if(allOk)
+   {
+      g_protectionIssue = "";
+      if(g_protectionFailurePending)
+      {
+         g_protectionFailurePending = false;
+         SaveState();
+      }
+   }
    return allOk;
 }
 
@@ -2864,13 +2887,19 @@ int OnInit()
       int previousBlock = hasSavedState ? (int)SGVGet("blocked", 0) : 0;
       bool previousFullClosePending = hasSavedState &&
          SGVGet("closePending", 0) > 0.5;
+      bool previousProtectionFailure = hasSavedState &&
+         SGVGet("protFail", 0) > 0.5;
       InitializeLiveChallenge();
-      // Editing imported baselines must never silently erase a recorded violation
-      // or an account-wide close that has not yet been completed.
-      if(hasSavedState && (previousBlock != 0 || previousFullClosePending))
+      // Editing imported baselines must never silently erase a recorded violation,
+      // an account-wide close or an unresolved protection failure.
+      if(hasSavedState && (previousBlock != 0 || previousFullClosePending ||
+                           previousProtectionFailure))
       {
          if(previousBlock != 0) g_blocked = previousBlock;
          g_fullClosePending = previousFullClosePending;
+         g_protectionFailurePending = previousProtectionFailure;
+         if(previousProtectionFailure)
+            g_protectionIssue = "خطای حفاظتی از اجرای قبلی ثبت شده؛ وضعیت پوزیشن‌ها و سفارش‌ها را بررسی کن.";
          SaveState();
       }
    }
