@@ -2200,12 +2200,22 @@ void TrailTick()
       if(buy)
       {
          double nsl = NormalizeDouble(bid - d, dg);
-         if(nsl > sl + step && bid - nsl >= minD) trade.PositionModify(t, nsl, tp);
+         if(nsl > sl + step && bid - nsl >= minD)
+         {
+            bool sent = trade.PositionModify(t, nsl, tp);
+            if(!TradeRequestSucceeded(sent))
+               SetProtectionFailure("به‌روزرسانی SL شناور ناموفق بود");
+         }
       }
       else
       {
          double nsl = NormalizeDouble(ask + d, dg);
-         if((sl <= 0 || nsl < sl - step) && nsl - ask >= minD) trade.PositionModify(t, nsl, tp);
+         if((sl <= 0 || nsl < sl - step) && nsl - ask >= minD)
+         {
+            bool sent = trade.PositionModify(t, nsl, tp);
+            if(!TradeRequestSucceeded(sent))
+               SetProtectionFailure("به‌روزرسانی SL شناور ناموفق بود");
+         }
       }
    }
 }
@@ -2541,7 +2551,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
    if(g_msg != "" && TimeLocal() - g_msgT > 12) g_msg = "";
-   if(g_liveReady && CanSendLiveRequests()) TrailTick();
+   if(g_liveReady && g_blocked == 0 && CanSendLiveRequests()) TrailTick();
    PlanTick();
 
    if(drawPanel && !g_drag && g_pl_drag == 0)
