@@ -489,12 +489,13 @@ void InitializeLiveChallenge()
       SGVSet("dayEqKey", (double)g_dayKey);
       g_dayRefVerified = true;
    }
-   else if(importing && s_higher)
+   else if(importing)
    {
-      // Never reuse a day watermark captured before the challenge baseline was imported.
+      // Never reuse a day watermark captured before this challenge was imported.
+      // If the selected rule uses Equity, the current-day reference must be supplied.
       SGVSet("dayEq", 0);
       SGVSet("dayEqKey", 0);
-      g_dayRefVerified = false;
+      g_dayRefVerified = !s_higher;
    }
    g_fresh = !importing;
    bool historyAvailable = false;
