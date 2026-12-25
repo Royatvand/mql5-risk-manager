@@ -2115,9 +2115,20 @@ void PlaceOrder()
    }
 
    uint rc = trade.ResultRetcode();
-   if(ok && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_PLACED || rc == TRADE_RETCODE_DONE_PARTIAL))
+   if(ok && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL ||
+             (g_pl_pend && rc == TRADE_RETCODE_PLACED)))
    {
-      Msg(g_pl_pend ? "سفارش پندینگ ثبت شد" : "معامله باز شد");
+      if(g_pl_pend)
+         Msg("سفارش پندینگ ارسال شد؛ وضعیت اجرا را در تب Trade بررسی کن.");
+      else if(rc == TRADE_RETCODE_DONE_PARTIAL)
+         Msg("معامله به‌صورت جزئی اجرا شد؛ حجم باقی‌مانده را در Trade بررسی کن.");
+      else
+         Msg("معامله باز شد");
+      CancelPlan();
+   }
+   else if(ok && !g_pl_pend && rc == TRADE_RETCODE_PLACED)
+   {
+      Msg("درخواست بازار پذیرفته شد و در انتظار اجرای سرور است؛ تب Trade را بررسی کن.");
       CancelPlan();
    }
    else Msg("خطا: " + trade.ResultRetcodeDescription());
