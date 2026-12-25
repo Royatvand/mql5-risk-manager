@@ -2029,7 +2029,7 @@ void PlaceOrder()
    request.magic        = InpMagic;
    request.symbol       = _Symbol;
    request.volume       = lots;
-   request.price        = orderPrice;
+   request.price        = g_pl_pend ? e : 0.0;
    request.sl           = sl;
    request.tp           = tp;
    request.deviation    = 30;
@@ -2064,8 +2064,8 @@ void PlaceOrder()
    bool ok = false;
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, orderPrice, sl, tp, "PFG Live");
-      else             ok = trade.Sell(lots, _Symbol, orderPrice, sl, tp, "PFG Live");
+      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0.0, sl, tp, "PFG Live");
+      else             ok = trade.Sell(lots, _Symbol, 0.0, sl, tp, "PFG Live");
    }
    else
    {
