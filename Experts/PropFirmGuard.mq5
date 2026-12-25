@@ -1778,7 +1778,7 @@ void DrawTrade()
    {
       double b = g_pl_base > 0 ? g_pl_base : 1.0;
       string vio = g_pl_bad != "" ? g_pl_bad : g_pl_rule;
-      Lbl("trsum", StringFormat("Lot %s  |  Risk %.2f $ (%.2f%%)", DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, g_pl_risk / b * 100.0),
+      Lbl("trsum", StringFormat("Lot %s  |  Risk %.2f %s (%.2f%%)", DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, c_cur, g_pl_risk / b * 100.0),
           10, yc + 98, COL_TXT, 8, ANCHOR_LEFT_UPPER);
       if(vio != "") Lbl("trvio", vio, 10, yc + 112, cDown, 8, ANCHOR_LEFT_UPPER, true);
       else Lbl("trvio", StringFormat("R/R 1:%.2f  |  Spread %d", g_pl_rr, (int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD)),
