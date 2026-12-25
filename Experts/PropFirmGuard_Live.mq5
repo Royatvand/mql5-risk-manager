@@ -382,7 +382,7 @@ void LoadSettings()
    // through the dashboard or overridden by stale saved settings.
    s_trailing = InpTrailing;
    s_higher = InpDailyFromHigher;
-   s_reset = InpResetHour;
+   s_reset = (int)MathMax(0, MathMin(23, InpResetHour));
 
    // Live Edition is intentionally silent even if old settings had alerts enabled.
    s_alerts = false;
@@ -589,6 +589,9 @@ void ResetChallenge()
    g_manualFreshStart = true;
    g_dayRef = 0;
    g_dayRefVerified = true;
+   SGVSet("dayEq", 0);
+   SGVSet("dayEqKey", 0);
+   g_protectionIssue = "";
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
    g_blocked = 0;
    g_liveReady = (g_startBalance > 0);
@@ -2855,6 +2858,12 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
        }
        else if(k == "btn_reset")
       {
+         if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+         {
+            Msg("برای شروع چالش تازه، ابتدا اتصال سرور را برقرار کن.");
+            Redraw();
+            return;
+         }
          if(PositionsTotal() > 0 || OrdersTotal() > 0)
          {
             Msg("برای شروع چالش تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.");
