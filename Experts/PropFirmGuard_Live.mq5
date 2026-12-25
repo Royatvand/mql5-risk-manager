@@ -681,7 +681,7 @@ void RefreshLiveReadiness()
    g_liveReady = startValid && peakValid && dailyRefValid;
    if(g_liveReady) g_liveReason = "";
    else if(!startValid)
-      g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
+      g_liveReason = "برای چالش فعال، Start Balance و Start Date را وارد کن؛ برای چالش تازه، حساب را خالی کن و دکمه شروع تازه را بزن.";
    else if(!peakValid)
       g_liveReason = g_manualFreshStart
          ? "Peak ذخیره‌شدهٔ چالش تازه پیدا نشد؛ در حساب خالی، چالش را دوباره از همین لحظه شروع کن."
