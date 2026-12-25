@@ -657,6 +657,9 @@ void InitializeLiveChallenge()
 
 void RefreshLiveReadiness()
 {
+   bool oldReady = g_liveReady;
+   string oldReason = g_liveReason;
+
    bool startValid = (g_startBalance > 0 &&
                      (g_manualFreshStart ||
                       (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
@@ -678,7 +681,9 @@ void RefreshLiveReadiness()
       g_liveReason = s_higher
          ? "Daily Max Balance/Equity روز جاری لازم است."
          : "Daily Reference Balance قابل بازیابی نیست؛ مقدار و تاریخ را وارد کن.";
-   SaveState();
+
+   if(oldReady != g_liveReady || oldReason != g_liveReason)
+      SaveState();
 }
 
 void ResetChallenge()
