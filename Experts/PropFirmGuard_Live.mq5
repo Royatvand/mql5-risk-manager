@@ -2357,44 +2357,77 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    c_eq  = AccountInfoDouble(ACCOUNT_EQUITY);
    c_cur = AccountInfoString(ACCOUNT_CURRENCY);
 
-   //--- ریست روزانه
+   //--- Daily reference reconstruction
    datetime ds = DayStart(now);
    if(ds != g_dayKey)
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
-      double base;
-      if(running && g_recovering)
+      bool manualRefValid = (InpLiveDailyReferenceDate > 0 &&
+                             DayStart(InpLiveDailyReferenceDate) == ds);
+      double base = c_bal;
+      bool referenceKnown = false;
+
+      if(g_fresh && !running)
       {
-         // EA was offline across reset: reconstruct balance baseline from deal history.
-         base = BalAtDayStart(ds);
-         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds)
-         {
-            base = MathMax(base, SGVGet("dayEq", base));
-            g_dayRefVerified = true;
-         }
-         else g_dayRefVerified = !s_higher;
-      }
-      else if(running || g_fresh)
-      {
+         // At a confirmed new-challenge start, the current balance/equity is the baseline.
          base = s_higher ? MathMax(c_bal, c_eq) : c_bal;
-         SGVSet("dayEq", MathMax(c_bal, c_eq)); SGVSet("dayEqKey", (double)ds);
-         // A high-watermark baseline is only trusted on a fresh challenge
-         // or when the terminal catches the configured server-day reset closely.
-         g_dayRefVerified = (!s_higher || g_fresh || (now - ds <= 300));
+         referenceKnown = true;
+      }
+      else if(s_higher)
+      {
+         // Equity cannot be reconstructed from deal history. Use the exact saved
+         // reset watermark, a user-supplied current-day value, or capture it close
+         // to the reset. Never replace a missed reference with current equity later.
+         double savedReference = 0;
+         if((datetime)SGVGet("dayEqKey", 0) == ds)
+            savedReference = SGVGet("dayEq", 0);
+
+         if(savedReference > 0)
+         {
+            double balanceAtReset = 0;
+            base = savedReference;
+            if(BalAtDayStart(ds, balanceAtReset))
+               base = MathMax(base, balanceAtReset);
+            referenceKnown = true;
+         }
+         else if(manualRefValid && InpLiveDailyReferenceEquity > 0)
+         {
+            base = InpLiveDailyReferenceEquity;
+            referenceKnown = true;
+         }
+         else if(now - ds <= 300)
+         {
+            base = MathMax(c_bal, c_eq);
+            referenceKnown = true;
+         }
       }
       else
       {
-         base = BalAtDayStart(ds);
-         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds)
+         // Balance-at-reset is recoverable from account deal history.
+         if(manualRefValid && InpLiveDailyReferenceBalance > 0)
          {
-            base = MathMax(base, SGVGet("dayEq", base));
-            g_dayRefVerified = true;
+            base = InpLiveDailyReferenceBalance;
+            referenceKnown = true;
          }
-         else g_dayRefVerified = !s_higher;
+         else
+            referenceKnown = BalAtDayStart(ds, base);
       }
-      g_fresh = false;
+
+      g_dayRefVerified = referenceKnown;
       g_dayKey = ds;
       g_dayRef = base;
+      if(referenceKnown)
+      {
+         SGVSet("dayEq", base);
+         SGVSet("dayEqKey", (double)ds);
+      }
+      else
+      {
+         SGVSet("dayEq", 0);
+         SGVSet("dayEqKey", 0);
+      }
+
+      g_fresh = false;
       g_warnDaily = false;
       if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
       SaveState();
@@ -2404,11 +2437,12 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
 
-   if(g_liveReady && s_higher &&
-      (!g_dayRefVerified || g_dayKey != ds))
+   if(g_liveReady && (!g_dayRefVerified || g_dayKey != ds))
    {
       g_liveReady = false;
-      g_liveReason = "مرجع Equity روز جاری تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن.";
+      g_liveReason = s_higher
+         ? "مرجع Equity روز جاری تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن."
+         : "مرجع Balance روز جاری قابل بازیابی نیست؛ مقدار و تاریخ را در ورودی Live وارد کن.";
       SaveState();
    }
    else if(!g_liveReady)
