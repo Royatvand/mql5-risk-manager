@@ -1283,7 +1283,12 @@ void DrawSettings()
       y += rowH;
    }
    if(g_tab == 0)
-      Lbl("n1", "نوع Max Drawdown و مبنای Daily Loss از ورودی‌های اکسپرت تعیین می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   {
+      Lbl("n1", "Max Drawdown: " + (s_trailing ? "Trailing" : "Fixed") +
+           "  |  Daily Loss Basis: " + (s_higher ? "Higher Equity/Balance" : "Balance"),
+           PW - 22, y + 6, COL_TXT, 8, ANCHOR_RIGHT_UPPER, true);
+      Lbl("n2", "نوع قوانین از ورودی‌های اکسپرت تعیین می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   }
    if(g_tab == 1)
    {
       Lbl("n1", "ریسک هر معامله = زیان تا حد ضرر، از قیمت ورود", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
@@ -1365,21 +1370,24 @@ void DrawStatus()
       Lbl("setup_title","تنظیم اولیه حساب Live",PW-28,145,COL_TXT,10,ANCHOR_RIGHT_UPPER,true);
       Lbl("setup_reason",g_liveReason,PW-28,170,COL_WARN,8,ANCHOR_RIGHT_UPPER);
       int sy=195;
-      if(InpLiveStartBalance<=0 || InpLiveStartDate<=0)
+      bool startSetupValid = g_manualFreshStart ||
+         (InpLiveStartBalance > 0 && InpLiveStartDate > 0 && InpLiveStartDate <= TimeCurrent());
+      bool peakSetupValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
+      bool dailySetupValid = (!s_higher ||
+         (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent())));
+      if(!startSetupValid)
       {
          Lbl("setup_start","برای چالش قبلی: Start Balance و Start Date را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
          sy+=22;
       }
-      if(s_trailing && InpLivePeakEquity<=0)
+      if(!peakSetupValid)
       {
          Lbl("setup_peak","برای Trailing، بالاترین Equity قبلی را نیز وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
          sy+=22;
       }
-      if(!g_manualFreshStart && s_higher &&
-         (InpLiveDailyReferenceEquity<=0 || InpLiveDailyReferenceDate<=0 ||
-          DayStart(InpLiveDailyReferenceDate)!=DayStart(TimeCurrent())))
+      if(!dailySetupValid)
       {
-         Lbl("setup_daily","برای مبنای Equity روزانه، مرجع و تاریخ شروع روز جاری را وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+         Lbl("setup_daily","Daily Reference Equity روز جاری و تاریخ آن را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
       }
       Btn("btn_reset","شروع چالش تازه از بالانس فعلی",12,320,PW-24,28,COL_BTN2,"این دکمه چالش جدیدی از همین لحظه ایجاد می‌کند.",COL_TXT);
       g_yoff=0; ChartRedraw(); return;
