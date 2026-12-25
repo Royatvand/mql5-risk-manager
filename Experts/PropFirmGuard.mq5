@@ -910,7 +910,7 @@ void DrawStatus()
    int gap=8, cw=(PW-24-gap)/2, xR=12+cw+gap;
    double dRatio=dEn && c_dailyLimit>0 ? c_dailyLoss/c_dailyLimit : 0;
    double tRatio=tEn ? c_ddRatio : 0;
-   CompactStatusCard("cd",12,130,cw,62,"زیان روزانه",
+   CompactStatusCard("cd",12,130,cw,62,"Daily Drawdown",
       dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2) : "بدون محدودیت",
       dEn ? DoubleToString(dRatio*100,0)+"%" : "OFF",
       dRatio,dEn?RatioColor(dRatio):COL_MUTED,dEn);
