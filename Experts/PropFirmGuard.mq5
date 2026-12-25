@@ -926,7 +926,7 @@ void DrawSettings()
       Lbl("n3", "مقدار 0 یعنی آن قانون خاموش است", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
    if(g_tab == 2)
-      Lbl("n1", "بستن خودکار: پس از نقض هر قانون، معاملات بسته می‌شوند", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n1", "بستن خودکار: پس از نقض، تمام پوزیشن‌ها و سفارش‌های معلق حساب در همه نمادها بسته/حذف می‌شوند", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    if(g_tab == 3)
       Lbl("n1", "تم روی خود چارت اعمال می‌شود. پیش‌فرض متاتریدر رنگ‌های اولیه را برمی‌گرداند.", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    if(g_tab == 4)
@@ -967,6 +967,11 @@ void DrawStatus()
    PW = PWM; g_bfs = 9;
    bool dEn = s_daily > 0, tEn = s_max > 0;
    double riskLimit = (s_floatEnabled && s_mfloat > 0) ? s_account * s_mfloat / 100.0 : 0;
+   double pendingRisk = 0, pendingPnlAtSL = 0;
+   int pendingNoSL = 0;
+   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
+   double managedRisk = c_totalRisk + pendingRisk;
+   int managedNoSL = c_noSL + pendingNoSL;
    int H = g_min ? HDR_H : 356;
    DrawFrame(H, "شبیه‌ساز قوانین پراپ فرم");
    if(g_min){ ChartRedraw(); return; }
@@ -1004,14 +1009,14 @@ void DrawStatus()
       pr,cTgt,c_target>0);
 
    double rRatio=0;
-   if(riskLimit>0) rRatio=c_totalRisk/riskLimit;
-   else if(s_floatEnabled && dEn && c_dailyLeft>0) rRatio=c_totalRisk/c_dailyLeft;
+   if(riskLimit>0) rRatio=managedRisk/riskLimit;
+   else if(s_floatEnabled && dEn && c_dailyLeft>0) rRatio=managedRisk/c_dailyLeft;
    else if(s_floatEnabled && dEn) rRatio=1;
    string rtxt=!s_floatEnabled?"غیرفعال":
-      (Money(c_totalRisk,2)+" "+c_cur+(riskLimit>0?" / "+Money(riskLimit,2)+" "+c_cur:
-      " ("+DoubleToString(c_totalRisk/MathMax(s_account,1.0)*100.0,2)+"%)"));
-   if(s_floatEnabled && c_noSL>0) rtxt+=" | بدون SL: "+IntegerToString(c_noSL);
-   CompactStatusCard("cr",xR,200,cw,62,"ریسک شناور",rtxt,
+      (Money(managedRisk,2)+" "+c_cur+(riskLimit>0?" / "+Money(riskLimit,2)+" "+c_cur:
+      " ("+DoubleToString(managedRisk/MathMax(s_account,1.0)*100.0,2)+"%)"));
+   if(s_floatEnabled && managedNoSL>0) rtxt+=" | بدون SL: "+IntegerToString(managedNoSL);
+   CompactStatusCard("cr",xR,200,cw,62,"ریسک باز + معلق",rtxt,
       s_floatEnabled?"فعال":"خاموش",rRatio,
       s_floatEnabled?(c_noSL>0?cWarn:RatioColor(rRatio)):COL_MUTED,s_floatEnabled);
    Btn("float_toggle",s_floatEnabled?"روشن":"خاموش",xR+cw-67,237,56,18,
