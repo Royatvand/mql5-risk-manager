@@ -815,6 +815,8 @@ double PosRisk(double &pnlAtSL)
    double p = 0;
    if(!OrderCalcProfit(ot, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME),
                        PositionGetDouble(POSITION_PRICE_OPEN), sl, p)) return -1.0;
+   // Include accrued swap in the estimated result at the stop-loss level.
+   p += PositionGetDouble(POSITION_SWAP);
    pnlAtSL = p;
    return (p < 0) ? -p : 0;
 }
