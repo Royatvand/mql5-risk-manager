@@ -279,12 +279,54 @@ int SF(int sz){ return (int)MathMax(7.0, MathRound(sz * g_scale)); }
 //+------------------------------------------------------------------+
 //| ذخیره و بازیابی                                                  |
 //+------------------------------------------------------------------+
-double GVGet(string n, double def){ return GlobalVariableCheck(P+n) ? GlobalVariableGet(P+n) : def; }
-void   GVSet(string n, double v){ GlobalVariableSet(P+n, v); }
+double GVGet(string n, double def)
+{
+   string key = P + n;
+   if(StringLen(key) > 63) return def;
+   return GlobalVariableCheck(key) ? GlobalVariableGet(key) : def;
+}
+void GVSet(string n, double v)
+{
+   string key = P + n;
+   if(StringLen(key) > 63)
+   {
+      Print("PropFirmGuard Live: global variable key too long: ", StringLen(key));
+      return;
+   }
+   if(GlobalVariableSet(key, v) == 0)
+      Print("PropFirmGuard Live: failed to save global variable ", key, " error ", GetLastError());
+}
 
 // State is isolated by both broker company and server, not just account login.
-double SGVGet(string n, double def){ return GlobalVariableCheck(PS+n) ? GlobalVariableGet(PS+n) : def; }
-void   SGVSet(string n, double v){ GlobalVariableSet(PS+n, v); }
+double SGVGet(string n, double def)
+{
+   string key = PS + n;
+   if(StringLen(key) > 63) return def;
+   return GlobalVariableCheck(key) ? GlobalVariableGet(key) : def;
+}
+void SGVSet(string n, double v)
+{
+   string key = PS + n;
+   if(StringLen(key) > 63)
+   {
+      Print("PropFirmGuard Live: challenge-state key too long: ", StringLen(key));
+      return;
+   }
+   if(GlobalVariableSet(key, v) == 0)
+      Print("PropFirmGuard Live: failed to save challenge state ", key, " error ", GetLastError());
+}
+double SGVGetCompat(string currentKey, string legacyKey, double def)
+{
+   double value;
+   string current = PS + currentKey;
+   if(StringLen(current) <= 63 && GlobalVariableCheck(current))
+      return GlobalVariableGet(current);
+
+   string legacy = PS + legacyKey;
+   if(StringLen(legacy) <= 63 && GlobalVariableCheck(legacy))
+      return GlobalVariableGet(legacy);
+   return def;
+}
 
 string AccountScope()
 {
@@ -432,8 +474,9 @@ void LoadState()
    g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
    bool hasSavedPeak = GlobalVariableCheck(PS+"peak");
    g_peak = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
-   if(GlobalVariableCheck(PS+"peakOk") || GlobalVariableCheck(PS+"peakVerified"))
-      g_peakVerified = SGVGet("peakOk", SGVGet("peakVerified", 0)) > 0.5;
+   if(GlobalVariableCheck(PS+"peakOk") ||
+      (StringLen(PS+"peakVerified") <= 63 && GlobalVariableCheck(PS+"peakVerified")))
+      g_peakVerified = SGVGetCompat("peakOk", "peakVerified", 0) > 0.5;
    else
    {
       // Older versions saved the peak but did not store an explicit confidence flag.
@@ -442,10 +485,10 @@ void LoadState()
    }
    g_blocked = (int)SGVGet("blocked", 0);
    g_liveReady = (SGVGet("liveReady", 1) > 0.5 && hasStartBalance);
-   g_manualFreshStart = SGVGet("freshStart", SGVGet("manualFreshStart", 0)) > 0.5;
-   g_dayRefVerified = SGVGet("dayRefOk", SGVGet("dayRefVerified", 0)) > 0.5;
-   g_dailyReferenceMustChange = SGVGet("dayRefNeed", SGVGet("dailyReferenceMustChange", 0)) > 0.5;
-   g_fullClosePending = SGVGet("closePending", SGVGet("fullClosePending", 0)) > 0.5;
+   g_manualFreshStart = SGVGetCompat("freshStart", "manualFreshStart", 0) > 0.5;
+   g_dayRefVerified = SGVGetCompat("dayRefOk", "dayRefVerified", 0) > 0.5;
+   g_dailyReferenceMustChange = SGVGetCompat("dayRefNeed", "dailyReferenceMustChange", 0) > 0.5;
+   g_fullClosePending = SGVGetCompat("closePending", "fullClosePending", 0) > 0.5;
    if(!hasStartBalance)
       g_liveReason = "سرمایه شروع ذخیره نشده؛ Start Balance و Start Date معتبر را وارد کن.";
    else
@@ -2795,7 +2838,8 @@ int OnInit()
       }
 
       bool hasDayRefVerified = (GlobalVariableCheck(PS + "dayRefOk") ||
-         GlobalVariableCheck(PS + "dayRefVerified"));
+         (StringLen(PS + "dayRefVerified") <= 63 &&
+          GlobalVariableCheck(PS + "dayRefVerified")));
       if(!hasDayRefVerified)
       {
          datetime currentDay = DayStart(TimeCurrent());
