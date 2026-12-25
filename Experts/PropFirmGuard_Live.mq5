@@ -98,7 +98,7 @@ datetime g_start, g_dayKey, g_lastStatsRefresh = 0;
 datetime g_lastProtectionAttempt = 0, g_lastRiskEnforce = 0;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
-   bool     g_dayRefVerified = false;
+   bool     g_dayRefVerified = false, g_dailyReferenceMustChange = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
 string   g_protectionIssue = "";
 bool     g_fullClosePending = false;
@@ -399,6 +399,7 @@ void SaveState()
    SGVSet("liveReady", g_liveReady ? 1 : 0);
    SGVSet("manualFreshStart", g_manualFreshStart ? 1 : 0);
    SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
+   SGVSet("dailyReferenceMustChange", g_dailyReferenceMustChange ? 1 : 0);
    SGVSet("fullClosePending", g_fullClosePending ? 1 : 0);
 }
 void LoadState()
@@ -420,6 +421,7 @@ void LoadState()
    g_liveReady = SGVGet("liveReady", 1) > 0.5;
    g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
    g_dayRefVerified = SGVGet("dayRefVerified", 0) > 0.5;
+   g_dailyReferenceMustChange = SGVGet("dailyReferenceMustChange", 0) > 0.5;
    g_fullClosePending = SGVGet("fullClosePending", 0) > 0.5;
    g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
 }
@@ -539,6 +541,7 @@ void InitializeLiveChallenge()
    g_dayKey = 0;
    g_dayRef = 0;
    g_dayRefVerified = !importing;
+   g_dailyReferenceMustChange = false;
 
    if(importing)
    {
@@ -578,7 +581,8 @@ void RefreshLiveReadiness()
                      (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
                       InpLiveStartDate <= TimeCurrent());
    bool peakValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
-   bool dailyRefValid = (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
+   bool dailyRefValid = (!g_dailyReferenceMustChange &&
+                         g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
 
    g_liveReady = startValid && peakValid && dailyRefValid;
    if(g_liveReady) g_liveReason = "";
@@ -603,6 +607,7 @@ void ResetChallenge()
    g_manualFreshStart = true;
    g_dayRef = 0;
    g_dayRefVerified = true;
+   g_dailyReferenceMustChange = false;
    SGVSet("dayEq", 0);
    SGVSet("dayEqKey", 0);
    g_protectionIssue = "";
@@ -1438,7 +1443,8 @@ void DrawStatus()
       bool startSetupValid = g_manualFreshStart ||
          (InpLiveStartBalance > 0 && InpLiveStartDate > 0 && InpLiveStartDate <= TimeCurrent());
       bool peakSetupValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
-      bool dailySetupValid = (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
+      bool dailySetupValid = (!g_dailyReferenceMustChange && g_dayRefVerified &&
+         g_dayKey == DayStart(TimeCurrent()));
       if(!startSetupValid)
       {
          Lbl("setup_start","برای چالش قبلی: Start Balance و Start Date را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
@@ -2438,7 +2444,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    if(ds != g_dayKey)
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
-      bool manualRefValid = (InpLiveDailyReferenceDate > 0 &&
+      bool manualRefValid = (!g_dailyReferenceMustChange && InpLiveDailyReferenceDate > 0 &&
                              DayStart(InpLiveDailyReferenceDate) == ds);
       double base = c_bal;
       bool referenceKnown = false;
@@ -2490,6 +2496,8 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       }
 
       g_dayRefVerified = referenceKnown;
+      if(referenceKnown && (!s_higher || now - ds <= 5))
+         g_dailyReferenceMustChange = false;
       g_dayKey = ds;
       g_dayRef = base;
       if(referenceKnown)
@@ -2522,8 +2530,8 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    {
       g_liveReady = false;
       g_liveReason = s_higher
-         ? "مرجع Equity روز جاری تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن."
-         : "مرجع Balance روز جاری قابل بازیابی نیست؛ مقدار و تاریخ را در ورودی Live وارد کن.";
+         ? "مرجع جدید Daily Max Balance/Equity تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن."
+         : "مرجع جدید Daily Balance تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن.";
       SaveState();
    }
    else if(!g_liveReady)
@@ -2691,6 +2699,11 @@ int OnInit()
          }
       }
 
+      double dailyRefSignature = LiveDailyReferenceSignature();
+      bool hasDailyRefSignature = GlobalVariableCheck(PS + "dailyRefSig");
+      bool dailyRefInputsChanged = !hasDailyRefSignature ||
+         MathAbs(SGVGet("dailyRefSig", -1) - dailyRefSignature) > 0.5;
+
       double currentModeSignature = LiveRuleModeSignature();
       bool hasModeSignature = GlobalVariableCheck(PS + "modeSig");
       bool modeChanged = !hasModeSignature ||
@@ -2698,27 +2711,31 @@ int OnInit()
       if(modeChanged)
       {
          // Old daily references were created under a different reset/basis.
-         // Do not carry them into the new rule interpretation.
+         // If the user did not update the daily input, require a fresh value
+         // instead of accepting an old timestamp that still maps to today's day.
          g_dayKey = 0;
          g_dayRef = 0;
          g_dayRefVerified = false;
          SGVSet("dayEq", 0);
          SGVSet("dayEqKey", 0);
+         g_dailyReferenceMustChange = (hasSavedState && !dailyRefInputsChanged);
          SGVSet("modeSig", currentModeSignature);
          SaveState();
       }
+      else if(dailyRefInputsChanged)
+      {
+         g_dailyReferenceMustChange = false;
+         SaveState();
+      }
 
-      double dailyRefSignature = LiveDailyReferenceSignature();
-      bool hasDailyRefSignature = GlobalVariableCheck(PS + "dailyRefSig");
-      bool dailyRefChanged = !hasDailyRefSignature ||
-         MathAbs(SGVGet("dailyRefSig", -1) - dailyRefSignature) > 0.5 ||
-         modeChanged;
+      bool dailyRefChanged = dailyRefInputsChanged || modeChanged;
       if(dailyRefChanged)
       {
          SGVSet("dailyRefSig", dailyRefSignature);
          datetime todayKey = DayStart(TimeCurrent());
          double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
-         if(!g_manualFreshStart && dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
+         if(!g_dailyReferenceMustChange && !g_manualFreshStart &&
+            dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
          {
             g_dayKey = todayKey;
@@ -2739,7 +2756,8 @@ int OnInit()
          hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = (g_manualFreshStart || hasImportedStart) &&
                         (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0) &&
-                        (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
+                        (!g_dailyReferenceMustChange && g_dayRefVerified &&
+                         g_dayKey == DayStart(TimeCurrent()));
       if(setupReady)
       {
          if(!g_liveReady)
