@@ -2466,7 +2466,16 @@ int OnInit()
       MathAbs(SGVGet("baselineSigV2", -1) - baselineSignature) > 0.5;
 
    if(!hasSavedState || baselineInputsChanged)
+   {
+      int previousBlock = hasSavedState ? (int)SGVGet("blocked", 0) : 0;
       InitializeLiveChallenge();
+      // Editing imported baselines must never silently erase a recorded violation.
+      if(hasSavedState && previousBlock != 0)
+      {
+         g_blocked = previousBlock;
+         SaveState();
+      }
+   }
    else
    {
       LoadState();
@@ -2480,22 +2489,15 @@ int OnInit()
          SGVSet("peak", g_peak);
       }
 
-      datetime currentDayKey = DayStart(TimeCurrent());
       bool hasDayRefVerified = GlobalVariableCheck(PS + "dayRefVerified");
-      if(!hasDayRefVerified && s_higher && g_dayKey == currentDayKey &&
-         (datetime)SGVGet("dayEqKey", 0) == currentDayKey &&
-         SGVGet("dayEq", 0) > 0)
-      {
-         // Migration from early Live builds: trust a saved high-watermark
-         // only when it belongs to this exact server day.
-         g_dayRefVerified = true;
-         SGVSet("dayRefVerified", 1);
-      }
+      if(!hasDayRefVerified && s_higher && !g_manualFreshStart)
+         g_dayRefVerified = false;
 
       double dailyRefSignature = LiveDailyReferenceSignature();
       bool hasDailyRefSignature = GlobalVariableCheck(PS + "dailyRefSig");
       bool dailyRefChanged = !hasDailyRefSignature ||
-         MathAbs(SGVGet("dailyRefSig", -1) - dailyRefSignature) > 0.5;
+         MathAbs(SGVGet("dailyRefSig", -1) - dailyRefSignature) > 0.5 ||
+         (!hasDayRefVerified && !g_manualFreshStart);
       if(dailyRefChanged)
       {
          SGVSet("dailyRefSig", dailyRefSignature);
@@ -2518,10 +2520,10 @@ int OnInit()
       bool historyAvailable = false;
       bool hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = g_manualFreshStart ||
-                        (!hasImportedStart ? (historyAvailable && !hasHistory)
-                         : ((!s_trailing || InpLivePeakEquity > 0) &&
-                            (!s_higher || (g_dayRefVerified &&
-                                            g_dayKey == DayStart(TimeCurrent())))));
+                        (hasImportedStart &&
+                         (!s_trailing || InpLivePeakEquity > 0) &&
+                         (!s_higher || (g_dayRefVerified &&
+                                        g_dayKey == DayStart(TimeCurrent()))));
       if(setupReady && !g_liveReady)
       {
          g_liveReady = true;
