@@ -18,8 +18,9 @@ CTrade trade;
 input double   InpLiveStartBalance = 0.0; // 0 = بالانس فعلی برای چالش تازه
 input datetime InpLiveStartDate    = 0;   // زمان سرور بروکر؛ 0 = همین لحظه برای چالش تازه
 input double   InpLivePeakEquity   = 0.0; // سقف Equity قبلی؛ برای چالش موجود با Trailing الزامی
-input double   InpLiveDailyReferenceEquity = 0.0; // Equity ابتدای روز جاری؛ برای مبنای Equity در اتصال وسط روز
-input datetime InpLiveDailyReferenceDate   = 0;    // تاریخ روز سرور که مرجع بالا به آن تعلق دارد
+input double   InpLiveDailyReferenceEquity = 0.0; // مبنای Equity روز جاری؛ اگر قانون روزانه از Equity محاسبه می‌شود
+input double   InpLiveDailyReferenceBalance = 0.0; // مبنای Balance روز جاری؛ اگر قانون روزانه از Balance محاسبه می‌شود
+input datetime InpLiveDailyReferenceDate   = 0;    // تاریخ روز سرور برای مرجع روزانه بالا
 
 //--- مقادیر پیش‌فرض قوانین (بعد از اجرا از پنل قابل تغییرند)
 input double InpAccountSize      = 100000;  // فقط برای سازگاری با نسخه قبلی
@@ -429,6 +430,7 @@ double LiveBaselineSignature()
 double LiveDailyReferenceSignature()
 {
    string raw = DoubleToString(InpLiveDailyReferenceEquity, 8) + "|" +
+                DoubleToString(InpLiveDailyReferenceBalance, 8) + "|" +
                 IntegerToString((long)InpLiveDailyReferenceDate);
    ulong hash = 0;
    for(int i = 0; i < StringLen(raw); i++)
@@ -440,7 +442,7 @@ bool HasPriorTradingHistory(bool &historyAvailable)
 {
    historyAvailable = false;
    datetime now = TimeCurrent();
-   if(!HistorySelect(now - 365 * 86400, now)) return false;
+   if(!HistorySelect(0, now)) return false;
    historyAvailable = true;
    for(int i = 0; i < HistoryDealsTotal(); i++)
    {
@@ -480,34 +482,32 @@ void InitializeLiveChallenge()
    {
       g_start = dateValid ? InpLiveStartDate : now;
       g_startBalance = balanceValid ? InpLiveStartBalance : AccountInfoDouble(ACCOUNT_BALANCE);
-      bool dailyRefValid = (InpLiveDailyReferenceEquity > 0 &&
-                            InpLiveDailyReferenceDate > 0 &&
+      double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
+      bool dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
                             DayStart(InpLiveDailyReferenceDate) == DayStart(now));
       g_liveReady = (balanceValid && dateValid && (!s_trailing || InpLivePeakEquity > 0) &&
-                     (!s_higher || dailyRefValid));
+                     dailyRefValid);
    }
 
    s_account = g_startBalance;
    g_dayKey = 0;
    g_dayRef = 0;
-   g_dayRefVerified = (!importing || !s_higher);
-   if(importing && s_higher && InpLiveDailyReferenceEquity > 0 &&
-      InpLiveDailyReferenceDate > 0 &&
-      DayStart(InpLiveDailyReferenceDate) == DayStart(now))
-   {
-      g_dayKey = DayStart(now);
-      g_dayRef = InpLiveDailyReferenceEquity;
-      SGVSet("dayEq", g_dayRef);
-      SGVSet("dayEqKey", (double)g_dayKey);
-      g_dayRefVerified = true;
-   }
-   else if(importing)
+   g_dayRefVerified = !importing;
+   if(importing)
    {
       // Never reuse a day watermark captured before this challenge was imported.
-      // If the selected rule uses Equity, the current-day reference must be supplied.
-      SGVSet("dayEq", 0);
-      SGVSet("dayEqKey", 0);
-      g_dayRefVerified = !s_higher;
+      double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
+      bool dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
+                            DayStart(InpLiveDailyReferenceDate) == DayStart(now));
+      SGVSet("dayEq", dailyRefValid ? dailyReference : 0);
+      SGVSet("dayEqKey", dailyRefValid ? (double)DayStart(now) : 0);
+      if(dailyRefValid)
+      {
+         g_dayKey = DayStart(now);
+         g_dayRef = dailyReference;
+         g_dayRefVerified = true;
+      }
+      else g_dayRefVerified = false;
    }
    g_fresh = !importing;
    bool historyAvailable = false;
@@ -544,8 +544,7 @@ void RefreshLiveReadiness()
                      (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
                       InpLiveStartDate <= TimeCurrent());
    bool peakValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
-   bool dailyRefValid = (!s_higher ||
-      (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent())));
+   bool dailyRefValid = (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
 
    g_liveReady = startValid && peakValid && dailyRefValid;
    if(g_liveReady) g_liveReason = "";
@@ -640,10 +639,10 @@ string NormNum(string s)
 }
 
 //--- بالانس ابتدای روز از روی تاریخچه (برای وقتی که اکسپرت وسط روز یا روی حساب فعال وصل می‌شود)
-double BalAtDayStart(datetime ds)
+bool BalAtDayStart(datetime ds, double &bal)
 {
-   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
-   if(!HistorySelect(ds, TimeCurrent() + 86400)) return bal;
+   bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(!HistorySelect(ds, TimeCurrent() + 1)) return false;
    double sum = 0;
    int n = HistoryDealsTotal();
    for(int i = 0; i < n; i++)
@@ -653,7 +652,8 @@ double BalAtDayStart(datetime ds)
       sum += HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION)
            + HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
    }
-   return bal - sum;
+   bal -= sum;
+   return true;
 }
 
 datetime DayStart(datetime now)
@@ -1373,8 +1373,7 @@ void DrawStatus()
       bool startSetupValid = g_manualFreshStart ||
          (InpLiveStartBalance > 0 && InpLiveStartDate > 0 && InpLiveStartDate <= TimeCurrent());
       bool peakSetupValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
-      bool dailySetupValid = (!s_higher ||
-         (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent())));
+      bool dailySetupValid = (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
       if(!startSetupValid)
       {
          Lbl("setup_start","برای چالش قبلی: Start Balance و Start Date را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
@@ -1387,7 +1386,8 @@ void DrawStatus()
       }
       if(!dailySetupValid)
       {
-         Lbl("setup_daily","Daily Reference Equity روز جاری و تاریخ آن را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+         string refLabel = s_higher ? "Daily Reference Equity" : "Daily Reference Balance";
+         Lbl("setup_daily",refLabel+" روز جاری و تاریخ آن را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
       }
       Btn("btn_reset","شروع چالش تازه از بالانس فعلی",12,320,PW-24,28,COL_BTN2,"این دکمه چالش جدیدی از همین لحظه ایجاد می‌کند.",COL_TXT);
       g_yoff=0; ChartRedraw(); return;
@@ -2570,11 +2570,12 @@ int OnInit()
       {
          SGVSet("dailyRefSig", dailyRefSignature);
          datetime todayKey = DayStart(TimeCurrent());
-         if(InpLiveDailyReferenceEquity > 0 && InpLiveDailyReferenceDate > 0 &&
+         double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
+         if(dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
          {
             g_dayKey = todayKey;
-            g_dayRef = InpLiveDailyReferenceEquity;
+            g_dayRef = dailyReference;
             g_dayRefVerified = true;
             SGVSet("dayEq", g_dayRef);
             SGVSet("dayEqKey", (double)g_dayKey);
@@ -2588,8 +2589,7 @@ int OnInit()
       bool hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = (g_manualFreshStart || hasImportedStart) &&
                         (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0) &&
-                        (!s_higher || (g_dayRefVerified &&
-                                       g_dayKey == DayStart(TimeCurrent())));
+                        (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
       if(setupReady)
       {
          if(!g_liveReady)
