@@ -2524,19 +2524,24 @@ int OnInit()
                          (!s_trailing || InpLivePeakEquity > 0) &&
                          (!s_higher || (g_dayRefVerified &&
                                         g_dayKey == DayStart(TimeCurrent()))));
-      if(setupReady && !g_liveReady)
+      if(setupReady)
       {
-         g_liveReady = true;
-         g_liveReason = "";
-         SaveState();
+         if(!g_liveReady)
+         {
+            g_liveReady = true;
+            g_liveReason = "";
+            SaveState();
+         }
       }
-      else if(!setupReady && g_liveReady)
+      else
       {
          g_liveReady = false;
          if(!hasImportedStart && !historyAvailable)
             g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع تازه را تأیید کن.";
          else if(!hasImportedStart && hasHistory)
             g_liveReason = "سابقه معامله پیدا شد؛ اطلاعات شروع چالش را وارد کن.";
+         else if(!hasImportedStart)
+            g_liveReason = "برای چالش قبلی، Start Balance و Start Date را وارد کن یا شروع تازه را تأیید کن.";
          else if(s_trailing && InpLivePeakEquity <= 0)
             g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
          else
