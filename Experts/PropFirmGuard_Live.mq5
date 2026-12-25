@@ -95,6 +95,7 @@ double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
+   bool     g_dayRefVerified = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
@@ -377,6 +378,7 @@ void SaveState()
    SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("blocked", g_blocked);
    SGVSet("liveReady", g_liveReady ? 1 : 0);
    SGVSet("manualFreshStart", g_manualFreshStart ? 1 : 0);
+   SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
 }
 void LoadState()
 {
@@ -396,6 +398,7 @@ void LoadState()
    g_blocked = (int)SGVGet("blocked", 0);
    g_liveReady = SGVGet("liveReady", 1) > 0.5;
    g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
+   g_dayRefVerified = SGVGet("dayRefVerified", 0) > 0.5;
    g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
 }
 
@@ -470,6 +473,7 @@ void InitializeLiveChallenge()
    s_account = g_startBalance;
    g_dayKey = 0;
    g_dayRef = 0;
+   g_dayRefVerified = (!importing || !s_higher);
    if(importing && s_higher && InpLiveDailyReferenceEquity > 0 &&
       InpLiveDailyReferenceDate > 0 &&
       DayStart(InpLiveDailyReferenceDate) == DayStart(now))
@@ -478,6 +482,7 @@ void InitializeLiveChallenge()
       g_dayRef = InpLiveDailyReferenceEquity;
       SGVSet("dayEq", g_dayRef);
       SGVSet("dayEqKey", (double)g_dayKey);
+      g_dayRefVerified = true;
    }
    g_fresh = !importing;
    g_manualFreshStart = (!importing && !HasPriorTradingHistory());
@@ -516,8 +521,7 @@ void RefreshLiveReadiness()
                          InpLiveStartDate <= TimeCurrent());
    bool peakValid = (!s_trailing || InpLivePeakEquity > 0);
    bool dailyRefValid = (!s_higher ||
-      (InpLiveDailyReferenceEquity > 0 && InpLiveDailyReferenceDate > 0 &&
-       DayStart(InpLiveDailyReferenceDate) == DayStart(TimeCurrent())));
+      (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent())));
 
    g_liveReady = importedStart && peakValid && dailyRefValid;
    if(g_liveReady) g_liveReason = "";
@@ -2218,17 +2222,29 @@ void Update(bool refreshStats = true, bool drawPanel = true)
          // EA was offline across reset: reconstruct balance baseline from deal history.
          base = BalAtDayStart(ds);
          if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds)
+         {
             base = MathMax(base, SGVGet("dayEq", base));
+            g_dayRefVerified = true;
+         }
+         else g_dayRefVerified = !s_higher;
       }
       else if(running || g_fresh)
       {
          base = s_higher ? MathMax(c_bal, c_eq) : c_bal;
          SGVSet("dayEq", MathMax(c_bal, c_eq)); SGVSet("dayEqKey", (double)ds);
+         // A high-watermark baseline is only trusted on a fresh challenge
+         // or when the terminal catches the configured server-day reset closely.
+         g_dayRefVerified = (!s_higher || g_fresh || (now - ds <= 300));
       }
       else
       {
          base = BalAtDayStart(ds);
-         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds) base = MathMax(base, SGVGet("dayEq", base));
+         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds)
+         {
+            base = MathMax(base, SGVGet("dayEq", base));
+            g_dayRefVerified = true;
+         }
+         else g_dayRefVerified = !s_higher;
       }
       g_fresh = false;
       g_dayKey = ds;
@@ -2241,6 +2257,14 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    if(c_eq > g_peak){ g_peak = c_eq; SGVSet("peak", g_peak); }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
+
+   if(g_liveReady && !g_manualFreshStart && s_higher &&
+      (!g_dayRefVerified || g_dayKey != ds))
+   {
+      g_liveReady = false;
+      g_liveReason = "مرجع Equity روز جاری تأیید نشده؛ مقدار و تاریخ را در ورودی Live وارد کن.";
+      SaveState();
+   }
 
    //--- زیان روزانه
    c_dailyLimit = s_account * s_daily / 100.0;
@@ -2373,6 +2397,7 @@ int OnInit()
          {
             g_dayKey = todayKey;
             g_dayRef = InpLiveDailyReferenceEquity;
+            g_dayRefVerified = true;
             SGVSet("dayEq", g_dayRef);
             SGVSet("dayEqKey", (double)g_dayKey);
             SaveState();
@@ -2387,7 +2412,7 @@ int OnInit()
       bool setupReady = g_manualFreshStart ||
                         (!hasImportedStart ? !HasPriorTradingHistory()
                          : ((!s_trailing || InpLivePeakEquity > 0) &&
-                            (!s_higher || dailyRefValid)));
+                            (!s_higher || (dailyRefValid && g_dayRefVerified))));
       if(setupReady && !g_liveReady)
       {
          g_liveReady = true;
