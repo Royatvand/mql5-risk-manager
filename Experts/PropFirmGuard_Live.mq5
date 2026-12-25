@@ -2240,8 +2240,50 @@ bool SelPos()
    g_sel = 0;
    return false;
 }
-string TrKey(ulong t){ return "tr_" + IntegerToString((long)t); }
-bool TrOn(ulong t){ return GlobalVariableCheck(PS + TrKey(t)); }
+string TrLegacyKey(ulong t){ return "tr_" + IntegerToString((long)t); }
+
+string TrKey(ulong t)
+{
+   // Use a compact stable hash so PS + ticket key remains within MT5's
+   // 63-character Global Variable name limit even for long account logins.
+   string raw = IntegerToString((long)t);
+   ulong hash = 2166136261;
+   for(int i = 0; i < StringLen(raw); i++)
+      hash = ((hash ^ (ulong)StringGetCharacter(raw, i)) * 16777619) % 4294967291;
+   return "tr_" + IntegerToString((long)hash);
+}
+
+double TrGet(ulong ticket, double def = 0)
+{
+   string key = PS + TrKey(ticket);
+   if(StringLen(key) <= 63 && GlobalVariableCheck(key))
+      return GlobalVariableGet(key);
+
+   // Migrate old full-ticket keys only when their original names are valid.
+   string legacy = PS + TrLegacyKey(ticket);
+   if(StringLen(legacy) <= 63 && GlobalVariableCheck(legacy))
+   {
+      double value = GlobalVariableGet(legacy);
+      SGVSet(TrKey(ticket), value);
+      return value;
+   }
+   return def;
+}
+
+void TrSet(ulong ticket, double value)
+{
+   SGVSet(TrKey(ticket), value);
+}
+
+void TrDelete(ulong ticket)
+{
+   string key = PS + TrKey(ticket);
+   if(StringLen(key) <= 63) GlobalVariableDel(key);
+   string legacy = PS + TrLegacyKey(ticket);
+   if(StringLen(legacy) <= 63) GlobalVariableDel(legacy);
+}
+
+bool TrOn(ulong ticket){ return TrGet(ticket, 0) > 0; }
 
 bool ClosePct(ulong ticket, double pct)
 {
@@ -2338,11 +2380,11 @@ void ActRF()
 void ActTR()
 {
    if(!SelPos()) return;
-   if(TrOn(g_sel)){ GlobalVariableDel(PS + TrKey(g_sel)); Msg("تریلینگ خاموش شد"); return; }
+   if(TrOn(g_sel)){ TrDelete(g_sel); Msg("تریلینگ خاموش شد"); return; }
    double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL);
    double d = sl > 0 ? MathAbs(open - sl) : GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
    if(d <= 0) d = GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
-   SGVSet(TrKey(g_sel), d);
+   TrSet(g_sel, d);
    Msg("تریلینگ روشن شد");
 }
 void ActClose(ulong t)
@@ -2373,7 +2415,7 @@ void TrailTick()
       if(t == 0 || !TrOn(t) || !PositionSelectByTicket(t)) continue;
       string sym = PositionGetString(POSITION_SYMBOL);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
-      double d = SGVGet(TrKey(t), 0);
+      double d = TrGet(t, 0);
       if(d <= 0) continue;
       double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
