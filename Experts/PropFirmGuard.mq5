@@ -3,6 +3,7 @@
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
+#property link      "https://chartmasters.top"
 #property version   "6.40"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
