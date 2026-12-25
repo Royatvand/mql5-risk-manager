@@ -2038,15 +2038,17 @@ void PlaceOrder()
    request.type_time    = pendingTime;
    request.comment      = "PFG Live";
 
+   ResetLastError();
    bool checked = OrderCheck(request, check);
-   bool checkCodeOk = (check.retcode == 0 ||
-                       check.retcode == TRADE_RETCODE_DONE ||
-                       check.retcode == TRADE_RETCODE_PLACED ||
-                       check.retcode == TRADE_RETCODE_DONE_PARTIAL);
-   if(!checked || !checkCodeOk)
+   int checkError = GetLastError();
+   // A successful OrderCheck normally returns retcode 0. Treat every other
+   // code as unverified and fail closed before sending a live order.
+   if(!checked || check.retcode != 0)
    {
       string detail = check.comment;
-      if(detail == "") detail = "retcode " + IntegerToString((int)check.retcode);
+      if(detail == "")
+         detail = "retcode " + IntegerToString((int)check.retcode) +
+                  " / LastError " + IntegerToString(checkError);
       Msg("پیش‌بررسی سفارش رد شد: " + detail);
       return;
    }
