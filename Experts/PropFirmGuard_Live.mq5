@@ -585,7 +585,7 @@ void RefreshLiveReadiness()
       g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
    else
       g_liveReason = s_higher
-         ? "Daily Reference Equity روز جاری لازم است."
+         ? "Daily Max Balance/Equity روز جاری لازم است."
          : "Daily Reference Balance قابل بازیابی نیست؛ مقدار و تاریخ را وارد کن.";
    SaveState();
 }
@@ -2735,7 +2735,7 @@ int OnInit()
             g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
          else
             g_liveReason = s_higher
-               ? "Daily Reference Equity روز جاری لازم است."
+               ? "Daily Max Balance/Equity روز جاری لازم است."
                : "Daily Reference Balance روز جاری قابل بازیابی نیست.";
          SaveState();
       }
