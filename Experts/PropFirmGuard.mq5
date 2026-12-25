@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard.mq5  v6.42 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard.mq5  v6.43 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "6.42"
+#property version   "6.43"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
 #include <Trade\Trade.mqh>
@@ -1018,7 +1018,7 @@ void DrawStatus()
    if(s_floatEnabled && managedNoSL>0) rtxt+=" | بدون SL: "+IntegerToString(managedNoSL);
    CompactStatusCard("cr",xR,200,cw,62,"ریسک باز + معلق",rtxt,
       s_floatEnabled?"فعال":"خاموش",rRatio,
-      s_floatEnabled?(c_noSL>0?cWarn:RatioColor(rRatio)):COL_MUTED,s_floatEnabled);
+      s_floatEnabled?(managedNoSL>0?cWarn:RatioColor(rRatio)):COL_MUTED,s_floatEnabled);
    Btn("float_toggle",s_floatEnabled?"روشن":"خاموش",xR+cw-67,237,56,18,
        s_floatEnabled?cOn:cOff,"فعال/غیرفعال کردن قانون ریسک شناور",COL_TXT);
 
