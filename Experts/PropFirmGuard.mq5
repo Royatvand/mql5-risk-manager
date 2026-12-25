@@ -919,7 +919,7 @@ void DrawStatus()
       tRatio,tEn?RatioColor(tRatio):COL_MUTED,tEn);
 
    double pr=c_target>0?MathMax(0.0,c_pRatio):0;
-   CompactStatusCard("cp",12,200,cw,62,"پیشرفت تارگت",
+   CompactStatusCard("cp",12,200,cw,62,"Target",
       c_target>0?Money(c_profit,2)+" / "+Money(c_target,2):Money(c_profit,2),
       c_target>0?DoubleToString(pr*100,0)+"%":"بدون تارگت",
       pr,cTgt,c_target>0);
