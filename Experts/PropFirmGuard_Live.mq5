@@ -18,9 +18,9 @@ CTrade trade;
 input double   InpLiveStartBalance = 0.0; // 0 = بالانس فعلی برای چالش تازه
 input datetime InpLiveStartDate    = 0;   // زمان سرور بروکر؛ 0 = همین لحظه برای چالش تازه
 input double   InpLivePeakEquity   = 0.0; // سقف Equity قبلی؛ برای چالش موجود با Trailing الزامی
-input double   InpLiveDailyReferenceEquity = 0.0; // مبنای Equity روز جاری؛ اگر قانون روزانه از Equity محاسبه می‌شود
+input double   InpLiveDailyReferenceEquity = 0.0; // مقدار بزرگ‌ترِ Balance و Equity در ریست روزانه
 input double   InpLiveDailyReferenceBalance = 0.0; // مبنای Balance روز جاری؛ اگر قانون روزانه از Balance محاسبه می‌شود
-input datetime InpLiveDailyReferenceDate   = 0;    // تاریخ روز سرور برای مرجع روزانه بالا
+input datetime InpLiveDailyReferenceDate   = 0;    // زمان سرور در بازه روز معاملاتی جاری، پس از ساعت ریست
 
 //--- مقادیر پیش‌فرض قوانین (بعد از اجرا از پنل قابل تغییرند)
 input double InpAccountSize      = 100000;  // فقط برای سازگاری با نسخه قبلی
@@ -527,7 +527,7 @@ void InitializeLiveChallenge()
          g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
       else if(!dailyRefValid)
          g_liveReason = s_higher
-            ? "Daily Reference Equity روز جاری لازم است."
+            ? "Daily Max Balance/Equity روز جاری لازم است."
             : "Daily Reference Balance قابل بازیابی نیست؛ مقدار و تاریخ را وارد کن.";
    }
 
@@ -1422,7 +1422,7 @@ void DrawStatus()
       }
       if(!dailySetupValid)
       {
-         string refLabel = s_higher ? "Daily Reference Equity" : "Daily Reference Balance";
+         string refLabel = s_higher ? "Daily Max Balance/Equity" : "Daily Reference Balance";
          Lbl("setup_daily",refLabel+" روز جاری و تاریخ آن را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
       }
       Btn("btn_reset","شروع چالش تازه از بالانس فعلی",12,320,PW-24,28,COL_BTN2,"این دکمه چالش جدیدی از همین لحظه ایجاد می‌کند.",COL_TXT);
