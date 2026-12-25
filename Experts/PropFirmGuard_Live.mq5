@@ -99,6 +99,7 @@ datetime g_lastProtectionAttempt = 0, g_lastRiskEnforce = 0;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false, g_dailyReferenceMustChange = false;
+   bool     g_peakVerified = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
 string   g_protectionIssue = "";
 bool     g_fullClosePending = false;
@@ -395,7 +396,8 @@ void SaveState()
 {
    SGVSet("start", (double)g_start); SGVSet("startBalance", g_startBalance);
    SGVSet("dayKey", (double)g_dayKey);
-   SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("blocked", g_blocked);
+   SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("peakVerified", g_peakVerified ? 1 : 0);
+   SGVSet("blocked", g_blocked);
    SGVSet("liveReady", g_liveReady ? 1 : 0);
    SGVSet("manualFreshStart", g_manualFreshStart ? 1 : 0);
    SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
@@ -427,7 +429,16 @@ void LoadState()
    s_account = g_startBalance;
    g_dayKey  = (datetime)SGVGet("dayKey", 0);
    g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
-   g_peak    = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
+   bool hasSavedPeak = GlobalVariableCheck(PS+"peak");
+   g_peak = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
+   if(GlobalVariableCheck(PS+"peakVerified"))
+      g_peakVerified = (SGVGet("peakVerified", 0) > 0.5);
+   else
+   {
+      // Older versions saved the peak but did not store an explicit confidence flag.
+      g_peakVerified = (hasSavedPeak && g_peak > 0);
+      SGVSet("peakVerified", g_peakVerified ? 1 : 0);
+   }
    g_blocked = (int)SGVGet("blocked", 0);
    g_liveReady = (SGVGet("liveReady", 1) > 0.5 && hasStartBalance);
    g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
@@ -543,8 +554,8 @@ void InitializeLiveChallenge()
       if(!s_higher && !dailyRefValid)
          dailyRefValid = BalAtDayStart(DayStart(now), dailyReference);
 
-      g_liveReady = (balanceValid && dateValid &&
-                     (!s_trailing || InpLivePeakEquity > 0) && dailyRefValid);
+      bool peakValid = (!s_trailing || InpLivePeakEquity > 0);
+      g_liveReady = (balanceValid && dateValid && peakValid && dailyRefValid);
 
       if(!balanceValid || !dateValid)
          g_liveReason = "Start Balance یا Start Date نامعتبر است.";
@@ -581,6 +592,8 @@ void InitializeLiveChallenge()
    g_peak = (InpLivePeakEquity > 0)
             ? MathMax(InpLivePeakEquity, AccountInfoDouble(ACCOUNT_EQUITY))
             : AccountInfoDouble(ACCOUNT_EQUITY);
+   bool importedPeakValid = (!s_trailing || !importing || InpLivePeakEquity > 0);
+   g_peakVerified = (g_peak > 0 && importedPeakValid);
    g_blocked = 0;
    g_protectionIssue = "";
 
@@ -600,7 +613,8 @@ void RefreshLiveReadiness()
                      (g_manualFreshStart ||
                       (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
                        InpLiveStartDate <= TimeCurrent())));
-   bool peakValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
+   bool peakValid = (!s_trailing ||
+                     (g_peakVerified && (g_manualFreshStart || InpLivePeakEquity > 0)));
    bool dailyRefValid = (!g_dailyReferenceMustChange &&
                          g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
 
@@ -633,6 +647,7 @@ void ResetChallenge()
    g_protectionIssue = "";
    g_fullClosePending = false;
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_peakVerified = (g_peak > 0);
    g_blocked = 0;
    g_liveReady = (g_startBalance > 0);
    g_liveReason = g_liveReady ? "" : "بالانس حساب برای شروع چالش معتبر نیست.";
@@ -1464,7 +1479,8 @@ void DrawStatus()
       int sy=195;
       bool startSetupValid = g_manualFreshStart ||
          (InpLiveStartBalance > 0 && InpLiveStartDate > 0 && InpLiveStartDate <= TimeCurrent());
-      bool peakSetupValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
+      bool peakSetupValid = (!s_trailing ||
+         (g_peakVerified && (g_manualFreshStart || InpLivePeakEquity > 0)));
       bool dailySetupValid = (!g_dailyReferenceMustChange && g_dayRefVerified &&
          g_dayKey == DayStart(TimeCurrent()));
       if(!startSetupValid)
@@ -2572,7 +2588,12 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
       SaveState();
    }
-   if(c_eq > g_peak){ g_peak = c_eq; SGVSet("peak", g_peak); }
+   if(g_peakVerified && c_eq > g_peak)
+   {
+      g_peak = c_eq;
+      SGVSet("peak", g_peak);
+      SGVSet("peakVerified", 1);
+   }
 
    if(g_fullClosePending && PositionsTotal() == 0 && OrdersTotal() == 0)
    {
@@ -2742,12 +2763,14 @@ int OnInit()
       LoadState();
       if(!hasSignature) SGVSet("baselineSigV2", baselineSignature);
 
-      // A corrected historical peak can raise the stored watermark without
-      // resetting the challenge or removing an existing block.
-      if(InpLivePeakEquity > g_peak)
+      // A supplied historical peak restores confidence and may raise the
+      // stored watermark without resetting the challenge or removing a block.
+      if(InpLivePeakEquity > 0)
       {
-         g_peak = InpLivePeakEquity;
+         if(InpLivePeakEquity > g_peak) g_peak = InpLivePeakEquity;
+         g_peakVerified = (g_peak > 0);
          SGVSet("peak", g_peak);
+         SaveState();
       }
 
       bool hasDayRefVerified = GlobalVariableCheck(PS + "dayRefVerified");
@@ -2838,7 +2861,8 @@ int OnInit()
       if(!hasImportedStart && !g_manualFreshStart)
          hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = (g_startBalance > 0 && (g_manualFreshStart || hasImportedStart)) &&
-                        (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0) &&
+                        (!s_trailing || (g_peakVerified &&
+                         (g_manualFreshStart || InpLivePeakEquity > 0))) &&
                         (!g_dailyReferenceMustChange && g_dayRefVerified &&
                          g_dayKey == DayStart(TimeCurrent()));
       if(setupReady)
@@ -2863,8 +2887,9 @@ int OnInit()
             g_liveReason = "برای شروع تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.";
          else if(!hasImportedStart)
             g_liveReason = "برای چالش قبلی، Start Balance و Start Date را وارد کن یا شروع تازه را تأیید کن.";
-         else if(s_trailing && InpLivePeakEquity <= 0)
-            g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
+         else if(s_trailing && (!g_peakVerified ||
+                                  (!g_manualFreshStart && InpLivePeakEquity <= 0)))
+            g_liveReason = "Peak Equity معتبر نیست؛ قله تاریخی را وارد کن.";
          else
             g_liveReason = s_higher
                ? "Daily Max Balance/Equity روز جاری لازم است."
