@@ -66,6 +66,9 @@ bool   g_light = false;
 //--- اعلان زودهنگام توابع ذخیره (چون در بخش‌های بعدی تعریف می‌شوند)
 double GVGet(string n, double def);
 void   GVSet(string n, double v);
+double SGVGet(string n, double def);
+void   SGVSet(string n, double v);
+string AccountScope();
 void   SetFillingFor(string sym);
 
 ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGROUND, CHART_COLOR_GRID,
@@ -75,7 +78,7 @@ ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGR
 ENUM_CHART_PROPERTY_INTEGER OP[4] = {CHART_SHOW_GRID, CHART_SHOW_ASK_LINE, CHART_SHOW_PERIOD_SEP, CHART_MODE};
 
 //--- وضعیت چالش
-string   P;
+string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
@@ -258,6 +261,34 @@ int SF(int sz){ return (int)MathMax(7.0, MathRound(sz * g_scale)); }
 double GVGet(string n, double def){ return GlobalVariableCheck(P+n) ? GlobalVariableGet(P+n) : def; }
 void   GVSet(string n, double v){ GlobalVariableSet(P+n, v); }
 
+// State is isolated by both broker company and server, not just account login.
+double SGVGet(string n, double def){ return GlobalVariableCheck(PS+n) ? GlobalVariableGet(PS+n) : def; }
+void   SGVSet(string n, double v){ GlobalVariableSet(PS+n, v); }
+
+string AccountScope()
+{
+   string server = AccountInfoString(ACCOUNT_SERVER);
+   string identity = AccountInfoString(ACCOUNT_COMPANY) + "|" + server;
+   ulong hash = 0;
+   for(int i = 0; i < StringLen(identity); i++)
+      hash = (hash * 131 + (ulong)StringGetCharacter(identity, i)) % 2147483647;
+
+   // Keep the readable part short; the hash distinguishes servers with similar names.
+   string readable = "";
+   for(int i = 0; i < StringLen(server) && StringLen(readable) < 12; i++)
+   {
+      ushort ch = StringGetCharacter(server, i);
+      if((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+         readable += StringSubstr(server, i, 1);
+      else if(StringLen(readable) > 0 && StringSubstr(readable, StringLen(readable)-1, 1) != "_")
+         readable += "_";
+   }
+   while(StringLen(readable) > 0 && StringSubstr(readable, StringLen(readable)-1, 1) == "_")
+      readable = StringSubstr(readable, 0, StringLen(readable)-1);
+   if(readable == "") readable = "server";
+   return readable + "_" + IntegerToString((long)hash);
+}
+
 double NumGet(int i)
 {
    switch(i){ case 0: return s_account; case 1: return s_daily; case 2: return s_max; case 3: return s_target;
@@ -319,26 +350,26 @@ void LoadSettings()
 
 void SaveState()
 {
-   GVSet("start", (double)g_start); GVSet("startBalance", g_startBalance);
-   GVSet("dayKey", (double)g_dayKey);
-   GVSet("dayRef", g_dayRef); GVSet("peak", g_peak); GVSet("blocked", g_blocked);
+   SGVSet("start", (double)g_start); SGVSet("startBalance", g_startBalance);
+   SGVSet("dayKey", (double)g_dayKey);
+   SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("blocked", g_blocked);
 }
 void LoadState()
 {
-   g_start   = (datetime)GVGet("start", (double)TimeCurrent());
+   g_start   = (datetime)SGVGet("start", (double)TimeCurrent());
    // سرمایه شروع فقط یک بار ثبت می‌شود و با تغییر بالانس جاری عوض نمی‌شود.
-   if(GlobalVariableCheck(P+"startBalance"))
-      g_startBalance = GVGet("startBalance", AccountInfoDouble(ACCOUNT_BALANCE));
+   if(GlobalVariableCheck(PS+"startBalance"))
+      g_startBalance = SGVGet("startBalance", AccountInfoDouble(ACCOUNT_BALANCE));
    else
    {
       g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE); // سازگاری با نسخه‌های قدیمی
-      GVSet("startBalance", g_startBalance);
+      SGVSet("startBalance", g_startBalance);
    }
    s_account = g_startBalance;
-   g_dayKey  = (datetime)GVGet("dayKey", 0);
-   g_dayRef  = GVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
-   g_peak    = GVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
-   g_blocked = (int)GVGet("blocked", 0);
+   g_dayKey  = (datetime)SGVGet("dayKey", 0);
+   g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
+   g_peak    = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
+   g_blocked = (int)SGVGet("blocked", 0);
 }
 void ResetChallenge()
 {
@@ -1474,7 +1505,7 @@ bool SelPos()
    return false;
 }
 string TrKey(ulong t){ return "tr_" + IntegerToString((long)t); }
-bool TrOn(ulong t){ return GlobalVariableCheck(P + TrKey(t)); }
+bool TrOn(ulong t){ return GlobalVariableCheck(PS + TrKey(t)); }
 
 bool ClosePct(ulong ticket, double pct)
 {
@@ -1542,11 +1573,11 @@ void ActRF()
 void ActTR()
 {
    if(!SelPos()) return;
-   if(TrOn(g_sel)){ GlobalVariableDel(P + TrKey(g_sel)); Msg("تریلینگ خاموش شد"); return; }
+   if(TrOn(g_sel)){ GlobalVariableDel(PS + TrKey(g_sel)); Msg("تریلینگ خاموش شد"); return; }
    double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL);
    double d = sl > 0 ? MathAbs(open - sl) : GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
    if(d <= 0) d = GetATRForSymbol(PositionGetString(POSITION_SYMBOL));
-   GVSet(TrKey(g_sel), d);
+   SGVSet(TrKey(g_sel), d);
    Msg("تریلینگ روشن شد");
 }
 void ActClose(ulong t)
@@ -1568,7 +1599,7 @@ void TrailTick()
       if(t == 0 || !TrOn(t) || !PositionSelectByTicket(t)) continue;
       string sym = PositionGetString(POSITION_SYMBOL);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
-      double d = GVGet(TrKey(t), 0);
+      double d = SGVGet(TrKey(t), 0);
       if(d <= 0) continue;
       double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
@@ -1766,18 +1797,18 @@ void Update()
       {
          // EA was offline across reset: reconstruct balance baseline from deal history.
          base = BalAtDayStart(ds);
-         if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds)
-            base = MathMax(base, GVGet("dayEq", base));
+         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds)
+            base = MathMax(base, SGVGet("dayEq", base));
       }
       else if(running || g_fresh)
       {
          base = s_higher ? MathMax(c_bal, c_eq) : c_bal;
-         GVSet("dayEq", MathMax(c_bal, c_eq)); GVSet("dayEqKey", (double)ds);
+         SGVSet("dayEq", MathMax(c_bal, c_eq)); SGVSet("dayEqKey", (double)ds);
       }
       else
       {
          base = BalAtDayStart(ds);
-         if(s_higher && (datetime)GVGet("dayEqKey", 0) == ds) base = MathMax(base, GVGet("dayEq", base));
+         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds) base = MathMax(base, SGVGet("dayEq", base));
       }
       g_fresh = false;
       g_dayKey = ds;
@@ -1787,7 +1818,7 @@ void Update()
       SaveState();
    }
    g_recovering = false;
-   if(c_eq > g_peak){ g_peak = c_eq; GVSet("peak", g_peak); }
+   if(c_eq > g_peak){ g_peak = c_eq; SGVSet("peak", g_peak); }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
 
@@ -1886,10 +1917,11 @@ void Update()
 int OnInit()
 {
    P  = "PG_"  + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
+   PS = "PGS_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + AccountScope() + "_";
    PL = "PGP_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
    g_atr = iATR(_Symbol, _Period, 14);
    LoadSettings();
-   if(!GlobalVariableCheck(P + "start"))
+   if(!GlobalVariableCheck(PS + "start"))
    {
       // اولین اتصال: ResetChallenge بالانس واقعی همین لحظه را ثبت می‌کند.
       // سرمایه شروع نباید با بالانس ابتدای روز جایگزین شود.
