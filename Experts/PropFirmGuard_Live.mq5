@@ -481,17 +481,22 @@ void InitializeLiveChallenge()
                      InpLiveDailyReferenceBalance > 0);
    bool balanceValid = (InpLiveStartBalance > 0);
    bool dateValid = (InpLiveStartDate > 0 && InpLiveStartDate <= now);
+   bool historyAvailable = false;
+   bool hasHistory = false;
+   bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
+   double dailyReference = 0;
+   bool dailyRefValid = false;
 
    if(!importing)
    {
-      // Fresh challenge: capture the actual balance and equity at first attachment.
-      // Do not assume the account is fresh if history cannot be queried.
-      bool historyAvailable = false;
-      bool hasHistory = HasPriorTradingHistory(historyAvailable);
-      bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
+      // A fresh start is inferred only when account history is readable,
+      // contains no trades, and the account has no active exposure.
+      hasHistory = HasPriorTradingHistory(historyAvailable);
       g_start = now;
       g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
-      g_liveReady = (g_startBalance > 0 && historyAvailable && !hasHistory && noOpenExposure);
+      g_liveReady = (g_startBalance > 0 && historyAvailable &&
+                     !hasHistory && noOpenExposure);
+
       if(!historyAvailable)
          g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع چالش تازه را تأیید کن.";
       else if(hasHistory)
@@ -503,27 +508,37 @@ void InitializeLiveChallenge()
    {
       g_start = dateValid ? InpLiveStartDate : now;
       g_startBalance = balanceValid ? InpLiveStartBalance : AccountInfoDouble(ACCOUNT_BALANCE);
-      double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
-      bool dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
-                            DayStart(InpLiveDailyReferenceDate) == DayStart(now));
+
+      dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
+      dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
+                       DayStart(InpLiveDailyReferenceDate) == DayStart(now));
+
+      // Balance-at-reset is recoverable from deal history. Equity-at-reset is
+      // not, so the latter must be supplied explicitly for an active challenge.
       if(!s_higher && !dailyRefValid)
          dailyRefValid = BalAtDayStart(DayStart(now), dailyReference);
-      g_liveReady = (balanceValid && dateValid && (!s_trailing || InpLivePeakEquity > 0) &&
-                     dailyRefValid);
+
+      g_liveReady = (balanceValid && dateValid &&
+                     (!s_trailing || InpLivePeakEquity > 0) && dailyRefValid);
+
+      if(!balanceValid || !dateValid)
+         g_liveReason = "Start Balance یا Start Date نامعتبر است.";
+      else if(s_trailing && InpLivePeakEquity <= 0)
+         g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
+      else if(!dailyRefValid)
+         g_liveReason = s_higher
+            ? "Daily Reference Equity روز جاری لازم است."
+            : "Daily Reference Balance قابل بازیابی نیست؛ مقدار و تاریخ را وارد کن.";
    }
 
    s_account = g_startBalance;
    g_dayKey = 0;
    g_dayRef = 0;
    g_dayRefVerified = !importing;
+
    if(importing)
    {
       // Never reuse a day watermark captured before this challenge was imported.
-      double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
-      bool dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
-                            DayStart(InpLiveDailyReferenceDate) == DayStart(now));
-      if(!s_higher && !dailyRefValid)
-         dailyRefValid = BalAtDayStart(DayStart(now), dailyReference);
       SGVSet("dayEq", dailyRefValid ? dailyReference : 0);
       SGVSet("dayEqKey", dailyRefValid ? (double)DayStart(now) : 0);
       if(dailyRefValid)
@@ -532,31 +547,22 @@ void InitializeLiveChallenge()
          g_dayRef = dailyReference;
          g_dayRefVerified = true;
       }
-      else g_dayRefVerified = false;
    }
-   g_fresh = !importing;
-   bool historyAvailable = false;
-   bool hasHistory = HasPriorTradingHistory(historyAvailable);
-   bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
-   g_manualFreshStart = (!importing && historyAvailable && !hasHistory && noOpenExposure);
-   double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
-   g_peak = (InpLivePeakEquity > 0) ? MathMax(InpLivePeakEquity, currentEquity) : currentEquity;
-   g_blocked = 0;
 
-   if(!g_liveReady && g_liveReason == "")
-   {
-      if(!balanceValid || !dateValid)
-         g_liveReason = "Start Balance یا Start Date نامعتبر است.";
-      else if(s_trailing && InpLivePeakEquity <= 0)
-         g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
-      else
-         g_liveReason = "Daily Reference Equity روز جاری لازم است.";
-   }
-   else if(g_liveReady) g_liveReason = "";
+   g_fresh = !importing;
+   g_manualFreshStart = (!importing && historyAvailable &&
+                         !hasHistory && noOpenExposure);
+   g_peak = (InpLivePeakEquity > 0)
+            ? MathMax(InpLivePeakEquity, AccountInfoDouble(ACCOUNT_EQUITY))
+            : AccountInfoDouble(ACCOUNT_EQUITY);
+   g_blocked = 0;
+   g_protectionIssue = "";
+
+   if(g_liveReady) g_liveReason = "";
 
    SGVSet("baselineSigV2", LiveBaselineSignature());
    SGVSet("modeSig", LiveRuleModeSignature());
-   // Save the current daily-reference inputs so stale values from an older
+   // Save current daily-reference inputs so stale values from an older
    // challenge are not reapplied after a confirmed fresh start.
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
