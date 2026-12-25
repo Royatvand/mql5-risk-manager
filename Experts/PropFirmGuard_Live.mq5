@@ -93,7 +93,7 @@ string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
-bool     g_liveReady = true, g_realAccount = false;
+bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
@@ -375,6 +375,7 @@ void SaveState()
    SGVSet("dayKey", (double)g_dayKey);
    SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("blocked", g_blocked);
    SGVSet("liveReady", g_liveReady ? 1 : 0);
+   SGVSet("manualFreshStart", g_manualFreshStart ? 1 : 0);
 }
 void LoadState()
 {
@@ -393,6 +394,7 @@ void LoadState()
    g_peak    = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
    g_blocked = (int)SGVGet("blocked", 0);
    g_liveReady = SGVGet("liveReady", 1) > 0.5;
+   g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
    g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
 }
 
@@ -454,6 +456,7 @@ void InitializeLiveChallenge()
    g_dayKey = 0;
    g_dayRef = 0;
    g_fresh = !importing;
+   g_manualFreshStart = (!importing && !HasPriorTradingHistory());
    g_recovering = true;
    double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_peak = (InpLivePeakEquity > 0) ? MathMax(InpLivePeakEquity, currentEquity) : currentEquity;
@@ -469,7 +472,7 @@ void InitializeLiveChallenge()
    }
    else if(g_liveReady) g_liveReason = "";
 
-   SGVSet("baselineSig", LiveBaselineSignature());
+   SGVSet("baselineSigV2", LiveBaselineSignature());
    SaveState();
 }
 
@@ -480,6 +483,7 @@ void ResetChallenge()
    g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
    s_account = g_startBalance;
    g_dayKey = 0; g_fresh = true; g_recovering = true;
+   g_manualFreshStart = true;
    g_dayRef = 0;
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
    g_blocked = 0;
@@ -2277,16 +2281,16 @@ int OnInit()
 
    double baselineSignature = LiveBaselineSignature();
    bool hasSavedState = GlobalVariableCheck(PS + "start");
-   bool hasSignature = GlobalVariableCheck(PS + "baselineSig");
+   bool hasSignature = GlobalVariableCheck(PS + "baselineSigV2");
    bool baselineInputsChanged = hasSavedState && hasSignature &&
-      MathAbs(SGVGet("baselineSig", -1) - baselineSignature) > 0.5;
+      MathAbs(SGVGet("baselineSigV2", -1) - baselineSignature) > 0.5;
 
    if(!hasSavedState || baselineInputsChanged)
       InitializeLiveChallenge();
    else
    {
       LoadState();
-      if(!hasSignature) SGVSet("baselineSig", baselineSignature);
+      if(!hasSignature) SGVSet("baselineSigV2", baselineSignature);
 
       // A corrected historical peak can raise the stored watermark without
       // resetting the challenge or removing an existing block.
@@ -2298,8 +2302,9 @@ int OnInit()
 
       bool hasImportedStart = (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
                                InpLiveStartDate <= TimeCurrent());
-      bool setupReady = !hasImportedStart ? !HasPriorTradingHistory()
-                        : (!s_trailing || InpLivePeakEquity > 0);
+      bool setupReady = g_manualFreshStart ||
+                        (!hasImportedStart ? !HasPriorTradingHistory()
+                         : (!s_trailing || InpLivePeakEquity > 0));
       if(setupReady && !g_liveReady)
       {
          g_liveReady = true;
@@ -2529,6 +2534,20 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
             if(BKEY[i] == key)
             {
                BoolSet(i, !BoolGet(i));
+               if(key == "trail")
+               {
+                  if(g_manualFreshStart)
+                  {
+                     g_liveReady = true;
+                     g_liveReason = "";
+                  }
+                  else if(InpLiveStartBalance > 0 && InpLiveStartDate > 0)
+                  {
+                     g_liveReady = (!s_trailing || InpLivePeakEquity > 0);
+                     g_liveReason = g_liveReady ? "" : "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
+                  }
+                  SaveState();
+               }
                SaveSettings();
                if(key == "higher") g_dayKey = 0;
                if(key == "grid" || key == "tv") ApplyChart();
