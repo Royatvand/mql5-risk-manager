@@ -2679,8 +2679,11 @@ int OnInit()
 
       bool hasImportedStart = (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
                                InpLiveStartDate <= TimeCurrent());
-      bool historyAvailable = false;
-      bool hasHistory = HasPriorTradingHistory(historyAvailable);
+      bool historyAvailable = true;
+      bool hasHistory = false;
+      bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
+      if(!hasImportedStart && !g_manualFreshStart)
+         hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = (g_manualFreshStart || hasImportedStart) &&
                         (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0) &&
                         (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
@@ -2700,12 +2703,16 @@ int OnInit()
             g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع تازه را تأیید کن.";
          else if(!hasImportedStart && hasHistory)
             g_liveReason = "سابقه معامله پیدا شد؛ اطلاعات شروع چالش را وارد کن.";
+         else if(!hasImportedStart && !noOpenExposure)
+            g_liveReason = "برای شروع تازه، ابتدا تمام پوزیشن‌ها و سفارش‌های معلق را ببند.";
          else if(!hasImportedStart)
             g_liveReason = "برای چالش قبلی، Start Balance و Start Date را وارد کن یا شروع تازه را تأیید کن.";
          else if(s_trailing && InpLivePeakEquity <= 0)
             g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
          else
-            g_liveReason = "Daily Reference Equity روز جاری لازم است.";
+            g_liveReason = s_higher
+               ? "Daily Reference Equity روز جاری لازم است."
+               : "Daily Reference Balance روز جاری قابل بازیابی نیست.";
          SaveState();
       }
    }
