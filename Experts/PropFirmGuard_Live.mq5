@@ -2419,8 +2419,8 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       else if(s_higher)
       {
          // Equity cannot be reconstructed from deal history. Use the exact saved
-         // reset watermark, a user-supplied current-day value, or capture it close
-         // to the reset. Never replace a missed reference with current equity later.
+         // reset watermark, a user-supplied current-day value, or capture it
+         // within five seconds of the reset. Never substitute a later equity value.
          double savedReference = 0;
          if((datetime)SGVGet("dayEqKey", 0) == ds)
             savedReference = SGVGet("dayEq", 0);
@@ -2438,7 +2438,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
             base = InpLiveDailyReferenceEquity;
             referenceKnown = true;
          }
-         else if(now - ds <= 300)
+         else if(now - ds <= 5)
          {
             base = MathMax(c_bal, c_eq);
             referenceKnown = true;
