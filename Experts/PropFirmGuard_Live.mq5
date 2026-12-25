@@ -489,6 +489,13 @@ void InitializeLiveChallenge()
       SGVSet("dayEqKey", (double)g_dayKey);
       g_dayRefVerified = true;
    }
+   else if(importing && s_higher)
+   {
+      // Never reuse a day watermark captured before the challenge baseline was imported.
+      SGVSet("dayEq", 0);
+      SGVSet("dayEqKey", 0);
+      g_dayRefVerified = false;
+   }
    g_fresh = !importing;
    bool historyAvailable = false;
    bool hasHistory = HasPriorTradingHistory(historyAvailable);
@@ -2391,8 +2398,6 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       else if(dEn && c_dailyLeft <= 0 && g_blocked == 0)
       {
          g_blocked = 1; SaveState();
-         if(s_auto) CloseEverything();
-
       }
    }
    if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target &&
