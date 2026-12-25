@@ -1125,6 +1125,11 @@ bool EnforceRisk()
                SetProtectionFailure("بستن پوزیشن بدون SL ناموفق بود");
                allOk = false;
             }
+            else if(PositionSelectByTicket(t))
+            {
+               SetProtectionFailure("بستن کامل پوزیشن بدون SL هنوز انجام نشده است");
+               allOk = false;
+            }
             continue;
          }
          double pnl; double r = PosRisk(pnl);
@@ -1136,6 +1141,16 @@ bool EnforceRisk()
             {
                SetProtectionFailure("بستن پوزیشن با ریسک بیش از حد ناموفق بود");
                allOk = false;
+            }
+            else if(PositionSelectByTicket(t))
+            {
+               double remainingPnl = 0;
+               double remainingRisk = PosRisk(remainingPnl);
+               if(remainingRisk < 0 || remainingRisk > lim + 0.01)
+               {
+                  SetProtectionFailure("پس از بستن جزئی، ریسک پوزیشن هنوز از سقف هر معامله بیشتر است");
+                  allOk = false;
+               }
             }
          }
       }
@@ -1158,7 +1173,12 @@ bool EnforceRisk()
             if((PositionGetDouble(POSITION_SL) <= 0 || r < 0 || r > 0) && tm >= bt)
             { best = t; bt = tm; }
          }
-         if(best == 0) break;
+         if(best == 0)
+         {
+            SetProtectionFailure("ریسک شناور هنوز بالاست اما پوزیشن قابل‌بستن پیدا نشد");
+            allOk = false;
+            break;
+         }
          if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
          bool sent = trade.PositionClose(best);
          if(!TradeRequestSucceeded(sent))
@@ -1168,6 +1188,12 @@ bool EnforceRisk()
             break;
          }
          CalcRisk();
+      }
+
+      if(c_totalRisk > lim + 0.01 || c_noSL > 0)
+      {
+         SetProtectionFailure("پس از تلاش برای بستن معاملات، ریسک شناور هنوز از حد مجاز بیشتر است");
+         allOk = false;
       }
    }
    if(allOk)
