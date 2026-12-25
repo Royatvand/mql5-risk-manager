@@ -734,7 +734,7 @@ void MainTabs()
 {
    int tw = (PW - 24 - 8) / 3;
    string lb[3];
-   lb[0] = "Trade"; lb[1] = "Prop Status"; lb[2] = "Settings";
+   lb[0] = "Trade"; lb[1] = "Prop"; lb[2] = "Settings";
    int sfs = g_bfs;
    if(PW < 300) g_bfs = 8;
    int pg[3]    = {2, 0, 1};
