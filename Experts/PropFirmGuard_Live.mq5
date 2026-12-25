@@ -3123,6 +3123,7 @@ void OnDeinit(const int reason)
    ObjectsDeleteAll(0, PL);
    RestoreOriginals();
    if(g_atr != INVALID_HANDLE) IndicatorRelease(g_atr);
+   GlobalVariablesFlush();
    ChartRedraw();
 }
 //--- نگه‌داشتن نشانگرهای تاریخچه معاملات متاتریدر پشت پنل
