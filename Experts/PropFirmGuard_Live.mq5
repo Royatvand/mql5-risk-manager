@@ -503,6 +503,34 @@ void InitializeLiveChallenge()
    SaveState();
 }
 
+void RefreshLiveReadiness()
+{
+   if(g_manualFreshStart)
+   {
+      g_liveReady = true;
+      g_liveReason = "";
+      SaveState();
+      return;
+   }
+
+   bool importedStart = (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
+                         InpLiveStartDate <= TimeCurrent());
+   bool peakValid = (!s_trailing || InpLivePeakEquity > 0);
+   bool dailyRefValid = (!s_higher ||
+      (InpLiveDailyReferenceEquity > 0 && InpLiveDailyReferenceDate > 0 &&
+       DayStart(InpLiveDailyReferenceDate) == DayStart(TimeCurrent())));
+
+   g_liveReady = importedStart && peakValid && dailyRefValid;
+   if(g_liveReady) g_liveReason = "";
+   else if(!importedStart)
+      g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
+   else if(!peakValid)
+      g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
+   else
+      g_liveReason = "برای مبنای Equity روزانه، مرجع و تاریخ روز جاری را در ورودی Live وارد کن.";
+   SaveState();
+}
+
 void ResetChallenge()
 {
    g_start = TimeCurrent();
@@ -2590,22 +2618,9 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
             if(BKEY[i] == key)
             {
                BoolSet(i, !BoolGet(i));
-               if(key == "trail")
-               {
-                  if(g_manualFreshStart)
-                  {
-                     g_liveReady = true;
-                     g_liveReason = "";
-                  }
-                  else if(InpLiveStartBalance > 0 && InpLiveStartDate > 0)
-                  {
-                     g_liveReady = (!s_trailing || InpLivePeakEquity > 0);
-                     g_liveReason = g_liveReady ? "" : "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
-                  }
-                  SaveState();
-               }
-               SaveSettings();
                if(key == "higher") g_dayKey = 0;
+               if(key == "trail" || key == "higher") RefreshLiveReadiness();
+               SaveSettings();
                if(key == "grid" || key == "tv") ApplyChart();
                Redraw();
                break;
