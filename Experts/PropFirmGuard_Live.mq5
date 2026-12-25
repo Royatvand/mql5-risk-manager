@@ -1479,8 +1479,9 @@ void DrawStatus()
       Lbl("setup_title","تنظیم اولیه حساب Live",PW-28,145,COL_TXT,10,ANCHOR_RIGHT_UPPER,true);
       Lbl("setup_reason",g_liveReason,PW-28,170,COL_WARN,8,ANCHOR_RIGHT_UPPER);
       int sy=195;
-      bool startSetupValid = g_manualFreshStart ||
-         (InpLiveStartBalance > 0 && InpLiveStartDate > 0 && InpLiveStartDate <= TimeCurrent());
+      bool startSetupValid = (g_startBalance > 0 &&
+         (g_manualFreshStart ||
+          (InpLiveStartBalance > 0 && InpLiveStartDate > 0 && InpLiveStartDate <= TimeCurrent())));
       bool peakSetupValid = (!s_trailing ||
          (g_peakVerified && (g_manualFreshStart || InpLivePeakEquity > 0)));
       bool dailySetupValid = (!g_dailyReferenceMustChange && g_dayRefVerified &&
