@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.31 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.32 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.31"
+#property version   "1.32"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -96,6 +96,7 @@ string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey, g_lastStatsRefresh = 0;
 datetime g_lastProtectionAttempt = 0, g_lastRiskEnforce = 0;
+datetime g_lastPersistenceTouch = 0;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false, g_dailyReferenceMustChange = false;
@@ -2513,6 +2514,20 @@ void Redraw()
 void Update(bool refreshStats = true, bool drawPanel = true)
 {
    datetime now = TimeCurrent();
+
+   // Terminal Global Variables expire after four weeks without access.
+   // Refresh persisted settings and challenge state daily while the EA is running.
+   datetime localNow = TimeLocal();
+   if(g_lastPersistenceTouch == 0) g_lastPersistenceTouch = localNow;
+   else if(localNow - g_lastPersistenceTouch >= 86400)
+   {
+      SaveState();
+      SaveSettings();
+      SaveLayout();
+      GVSet("theme", g_theme);
+      GlobalVariablesFlush();
+      g_lastPersistenceTouch = localNow;
+   }
    c_bal = AccountInfoDouble(ACCOUNT_BALANCE);
    c_eq  = AccountInfoDouble(ACCOUNT_EQUITY);
    c_cur = AccountInfoString(ACCOUNT_CURRENCY);
