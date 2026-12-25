@@ -1230,6 +1230,33 @@ void DrawStatus()
    Lbl("h_v2",(pl>=0?"+":"")+Money(pl,2)+" "+c_cur,24,99,plc,11,ANCHOR_LEFT_UPPER,true);
    Lbl("h_p2",(pl>=0?"+":"")+DoubleToString(plPct,2)+"%",125,99,COL_MUTED,8,ANCHOR_LEFT_UPPER);
 
+   // Do not display provisional challenge metrics as if the imported baseline were verified.
+   if(!g_liveReady)
+   {
+      Rect("setup_box",12,130,PW-24,180,COL_CARD,COL_CBORD);
+      Lbl("setup_title","تنظیم اولیه حساب Live",PW-28,145,COL_TXT,10,ANCHOR_RIGHT_UPPER,true);
+      Lbl("setup_reason",g_liveReason,PW-28,170,COL_WARN,8,ANCHOR_RIGHT_UPPER);
+      int sy=195;
+      if(InpLiveStartBalance<=0 || InpLiveStartDate<=0)
+      {
+         Lbl("setup_start","برای چالش قبلی: Start Balance و Start Date را در ورودی‌های اکسپرت وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+         sy+=22;
+      }
+      if(s_trailing && InpLivePeakEquity<=0)
+      {
+         Lbl("setup_peak","برای Trailing، بالاترین Equity قبلی را نیز وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+         sy+=22;
+      }
+      if(!g_manualFreshStart && s_higher &&
+         (InpLiveDailyReferenceEquity<=0 || InpLiveDailyReferenceDate<=0 ||
+          DayStart(InpLiveDailyReferenceDate)!=DayStart(TimeCurrent())))
+      {
+         Lbl("setup_daily","برای مبنای Equity روزانه، مرجع و تاریخ شروع روز جاری را وارد کن.",PW-28,sy,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+      }
+      Btn("btn_reset","شروع چالش تازه از بالانس فعلی",12,320,PW-24,28,COL_BTN2,"این دکمه چالش جدیدی از همین لحظه ایجاد می‌کند.",COL_TXT);
+      g_yoff=0; ChartRedraw(); return;
+   }
+
    int gap=8, cw=(PW-24-gap)/2, xR=12+cw+gap;
    double dRatio=dEn && c_dailyLimit>0 ? c_dailyLoss/c_dailyLimit : 0;
    double tRatio=tEn ? c_ddRatio : 0;
@@ -2503,7 +2530,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
        }
        else if(k == "btn_reset")
       {
-         if(MessageBox("چالش جدید شروع شود؟ همه آمارها ریست می‌شود و بالانس فعلی مبنای چالش می‌شود.", "PropFirmGuard", MB_YESNO | MB_ICONQUESTION) == IDYES)
+         if(MessageBox("این کار چالش فعلی را از همین لحظه و با بالانس فعلی شروع می‌کند. اگر می‌خواهی چالش قبلی را ادامه دهی، Cancel کن و Start Balance و Start Date را در ورودی‌های اکسپرت وارد کن.", "PropFirmGuard Live", MB_YESNO | MB_ICONWARNING) == IDYES)
          { ResetChallenge(); Update(); Redraw(); }
       }
       else if(k == "btn_def")
