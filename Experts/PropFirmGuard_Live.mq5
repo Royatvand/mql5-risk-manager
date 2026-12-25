@@ -96,7 +96,8 @@ string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey, g_lastStatsRefresh = 0;
 datetime g_lastProtectionAttempt = 0, g_lastRiskEnforce = 0;
-datetime g_lastPersistenceTouch = 0;
+datetime g_lastPersistenceTouch = 0, g_lastPeakFlush = 0;
+bool     g_peakDirty = false;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false, g_dailyReferenceMustChange = false;
@@ -2732,6 +2733,16 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       g_peak = c_eq;
       SGVSet("peak", g_peak);
       SGVSet("peakOk", 1);
+      g_peakDirty = true;
+   }
+
+   datetime peakLocalNow = TimeLocal();
+   if(g_peakDirty &&
+      (g_lastPeakFlush == 0 || peakLocalNow - g_lastPeakFlush >= 60))
+   {
+      GlobalVariablesFlush();
+      g_lastPeakFlush = peakLocalNow;
+      g_peakDirty = false;
    }
 
    if(g_fullClosePending && PositionsTotal() == 0 && OrdersTotal() == 0)
