@@ -2187,12 +2187,16 @@ void PlaceOrder()
    request.magic        = InpMagic;
    request.symbol       = _Symbol;
    request.volume       = lots;
-   request.price        = g_pl_pend ? e : 0.0;
    request.sl           = sl;
    request.tp           = tp;
    request.deviation    = 30;
    request.type         = orderType;
    request.type_filling = g_pl_pend ? ORDER_FILLING_RETURN : GetFillingFor(_Symbol);
+   ENUM_SYMBOL_TRADE_EXECUTION executionMode =
+      (ENUM_SYMBOL_TRADE_EXECUTION)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_EXEMODE);
+   bool marketExecution = (executionMode == SYMBOL_TRADE_EXECUTION_MARKET ||
+                           executionMode == SYMBOL_TRADE_EXECUTION_EXCHANGE);
+   request.price = g_pl_pend ? e : (marketExecution ? 0.0 : orderPrice);
    request.type_time    = pendingTime;
    request.comment      = "PFG Live";
 
@@ -2224,8 +2228,9 @@ void PlaceOrder()
    bool ok = false;
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0.0, sl, tp, "PFG Live");
-      else             ok = trade.Sell(lots, _Symbol, 0.0, sl, tp, "PFG Live");
+      double marketRequestPrice = marketExecution ? 0.0 : orderPrice;
+      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, marketRequestPrice, sl, tp, "PFG Live");
+      else             ok = trade.Sell(lots, _Symbol, marketRequestPrice, sl, tp, "PFG Live");
    }
    else
    {
