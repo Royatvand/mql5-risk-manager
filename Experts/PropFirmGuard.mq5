@@ -734,7 +734,7 @@ void MainTabs()
 {
    int tw = (PW - 24 - 8) / 3;
    string lb[3];
-   lb[0] = "Trade"; lb[1] = "Prop Status"; lb[2] = "Settings";
+   lb[0] = "Trade"; lb[1] = "Prop"; lb[2] = "Settings";
    int sfs = g_bfs;
    if(PW < 300) g_bfs = 8;
    int pg[3]    = {2, 0, 1};
@@ -866,59 +866,86 @@ void DrawSettings()
 //+------------------------------------------------------------------+
 //| پنل اصلی                                                         |
 //+------------------------------------------------------------------+
+//--- کارت فشرده داشبورد وضعیت پراپ
+void CompactStatusCard(string id, int x, int y, int w, int h,
+                       string label, string value, string pct,
+                       double ratio, color accent, bool enabled)
+{
+   color cc = enabled ? accent : COL_MUTED;
+   Rect(id+"c", x, y, w, h, COL_CARD, COL_CBORD);
+   Rect(id+"a", x, y, 3, h, cc, cc);
+   Lbl(id+"l", label, x+w-10, y+7, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   Lbl(id+"v", value, x+w-10, y+23, COL_TXT, 9, ANCHOR_RIGHT_UPPER, true);
+   if(pct != "") Lbl(id+"p", pct, x+10, y+8, cc, 10, ANCHOR_LEFT_UPPER, true);
+   int bw=w-20;
+   Rect(id+"bb",x+10,y+h-10,bw,3,COL_TRACK,COL_TRACK);
+   double rr=enabled ? MathMax(0.0,MathMin(1.0,ratio)) : 0.0;
+   if(enabled && rr>0) Rect(id+"bf",x+10,y+h-10,(int)MathMax(1,bw*rr),3,cc,cc);
+}
+
 void DrawStatus()
 {
    PW = PWM; g_bfs = 9;
    bool dEn = s_daily > 0, tEn = s_max > 0;
    double riskLimit = (s_floatEnabled && s_mfloat > 0) ? s_account * s_mfloat / 100.0 : 0;
-   int H = g_min ? HDR_H : 434 + MT;
+   int H = g_min ? HDR_H : 356 + MT;
    DrawFrame(H, "شبیه‌ساز قوانین پراپ فرم");
    if(g_min){ ChartRedraw(); return; }
    MainTabs(); g_yoff = MT;
+
    string st, sh; color sc; GetStatus(st, sc, sh);
    double pl = c_eq - s_account, plPct = s_account > 0 ? pl / s_account * 100.0 : 0;
    color plc = pl >= 0 ? cUp : cDown;
-   Rect("hero", 12, 60, PW - 24, 56, Tint(sc), sc);
-   Rect("heros", PW - 16, 61, 4, 54, sc, sc);
-   Lbl("h_l1", "وضعیت چالش", PW - 26, 66, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-   Lbl("h_v1", st, PW - 26, 82, sc, 9, ANCHOR_RIGHT_UPPER, true);
-   Lbl("h_l2", "سود و زیان چالش", 24, 66, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
-   Lbl("h_v2", (pl >= 0 ? "+" : "") + Money(pl, 2), 24, 79, plc, 13, ANCHOR_LEFT_UPPER, true);
-   Lbl("h_p2", (pl >= 0 ? "+" : "") + DoubleToString(plPct, 2) + "%   " + c_cur, 24, 99, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
 
-   double dRatio = dEn ? c_dailyLoss / c_dailyLimit : -1;
-   Card("cd", 122, "زیان روزانه", dEn ? Money(c_dailyLoss, 2) + " / " + Money(c_dailyLimit, 2) : "خاموش",
-        dEn ? DoubleToString(dRatio * 100, 0) + "%" : "-", dRatio, dEn ? RatioColor(dRatio) : COL_MUTED, true);
-   double tRatio = tEn ? c_ddRatio : -1;
-   Card("ct", 176, "افت کل" + string(s_trailing ? " (شناور)" : " (ثابت)"),
-        tEn ? Money(c_ddUsed, 2) + " / " + Money(c_ddLimit, 2) : "خاموش",
-        tEn ? DoubleToString(c_ddRatio * 100, 0) + "%" : "-", tRatio, tEn ? RatioColor(c_ddRatio) : COL_MUTED, true);
-   double pr = c_target > 0 ? MathMax(0.0, c_pRatio) : -1;
-   Card("cp", 230, "پیشرفت تارگت",
-        c_target > 0 ? Money(c_profit, 2) + " / " + Money(c_target, 2) : Money(c_profit, 2),
-        c_target > 0 ? DoubleToString(MathMax(0.0, c_pRatio) * 100, 0) + "%" : "-", pr,
-        (c_target > 0 && c_profit >= c_target) ? cInfo : cTgt, false);
+   // خلاصه چالش: وضعیت و سود/زیان در یک نوار کوتاه
+   Rect("hero",12,80,PW-24,42,COL_CARD,COL_CBORD);
+   Rect("heros",PW-16,81,4,40,sc,sc);
+   Lbl("h_l1","وضعیت",PW-27,86,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+   Lbl("h_v1",sh,PW-27,101,sc,9,ANCHOR_RIGHT_UPPER,true);
+   Lbl("h_l2","سود/زیان",24,86,COL_MUTED,8,ANCHOR_LEFT_UPPER);
+   Lbl("h_v2",(pl>=0?"+":"")+Money(pl,2)+" "+c_cur,24,99,plc,11,ANCHOR_LEFT_UPPER,true);
+   Lbl("h_p2",(pl>=0?"+":"")+DoubleToString(plPct,2)+"%",125,99,COL_MUTED,8,ANCHOR_LEFT_UPPER);
 
-   double rRatio = 0;
-   if(riskLimit > 0) rRatio = c_totalRisk / riskLimit;
-   else if(s_floatEnabled && dEn && c_dailyLeft > 0) rRatio = c_totalRisk / c_dailyLeft;
-   else if(s_floatEnabled && dEn) rRatio = 1;
-   string rtxt = !s_floatEnabled ? "غیرفعال" :
-      (Money(c_totalRisk, 2) + (riskLimit > 0 ? " / " + Money(riskLimit, 2) :
-      " (" + DoubleToString(c_totalRisk / MathMax(s_account, 1.0) * 100.0, 2) + "%)"));
-   if(s_floatEnabled && c_noSL > 0) rtxt += "   بدون SL: " + IntegerToString(c_noSL);
-   Card("cr", 284, "ریسک شناور", rtxt, "", s_floatEnabled ? rRatio : -1,
-        s_floatEnabled ? (c_noSL > 0 ? cWarn : RatioColor(rRatio)) : COL_MUTED, riskLimit > 0);
-   Btn("float_toggle", s_floatEnabled ? "روشن" : "خاموش", 24, 289, 62, 20,
-       s_floatEnabled ? cOn : cOff, "فعال/غیرفعال کردن قانون ریسک شناور", COL_TXT);
+   int gap=8, cw=(PW-24-gap)/2, xR=12+cw+gap;
+   double dRatio=dEn && c_dailyLimit>0 ? c_dailyLoss/c_dailyLimit : 0;
+   double tRatio=tEn ? c_ddRatio : 0;
+   CompactStatusCard("cd",12,130,cw,62,"زیان روزانه",
+      dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2) : "بدون محدودیت",
+      dEn ? DoubleToString(dRatio*100,0)+"%" : "OFF",
+      dRatio,dEn?RatioColor(dRatio):COL_MUTED,dEn);
+   CompactStatusCard("ct",xR,130,cw,62,"افت کل"+string(s_trailing?" شناور":" ثابت"),
+      tEn ? Money(c_ddUsed,2)+" / "+Money(c_ddLimit,2) : "بدون محدودیت",
+      tEn ? DoubleToString(c_ddRatio*100,0)+"%" : "OFF",
+      tRatio,tEn?RatioColor(tRatio):COL_MUTED,tEn);
 
-   int t4 = (PW - 24 - 18) / 4;
-   Tile("d1", 12 + 3 * (t4 + 6), 338, t4, 42, "روز معاملاتی", IntegerToString(c_tdays) + "/" + IntegerToString((int)s_mindays), c_tdays >= (int)s_mindays ? cUp : COL_TXT);
-   Tile("d2", 12 + 2 * (t4 + 6), 338, t4, 42, "روز سپری‌شده", IntegerToString(c_elapsed), (s_maxdays > 0 && c_elapsed >= (int)s_maxdays - 3) ? cWarn : COL_TXT);
-   Tile("d3", 12 + (t4 + 6), 338, t4, 42, "ریست روز", HMS((long)(g_dayKey + 86400 - TimeCurrent())), COL_MUTED);
-   Tile("d4", 12, 338, t4, 42, "مانده امروز", dEn ? Money(MathMax(0.0, c_dailyLeft), 0) : "بدون حد", (dEn && c_dailyLeft <= 0) ? cDown : COL_TXT);
-   Btn("btn_reset", "شروع چالش جدید", 12, 390, PW - 24, 32, COL_BTN2, "", COL_TXT);
-   g_yoff = 0; ChartRedraw();
+   double pr=c_target>0?MathMax(0.0,c_pRatio):0;
+   CompactStatusCard("cp",12,200,cw,62,"Target",
+      c_target>0?Money(c_profit,2)+" / "+Money(c_target,2):Money(c_profit,2),
+      c_target>0?DoubleToString(pr*100,0)+"%":"بدون تارگت",
+      pr,cTgt,c_target>0);
+
+   double rRatio=0;
+   if(riskLimit>0) rRatio=c_totalRisk/riskLimit;
+   else if(s_floatEnabled && dEn && c_dailyLeft>0) rRatio=c_totalRisk/c_dailyLeft;
+   else if(s_floatEnabled && dEn) rRatio=1;
+   string rtxt=!s_floatEnabled?"غیرفعال":
+      (Money(c_totalRisk,2)+(riskLimit>0?" / "+Money(riskLimit,2):
+      " ("+DoubleToString(c_totalRisk/MathMax(s_account,1.0)*100.0,2)+"%)"));
+   if(s_floatEnabled && c_noSL>0) rtxt+=" | بدون SL: "+IntegerToString(c_noSL);
+   CompactStatusCard("cr",xR,200,cw,62,"ریسک شناور",rtxt,
+      s_floatEnabled?"فعال":"خاموش",rRatio,
+      s_floatEnabled?(c_noSL>0?cWarn:RatioColor(rRatio)):COL_MUTED,s_floatEnabled);
+   Btn("float_toggle",s_floatEnabled?"روشن":"خاموش",xR+cw-67,237,56,18,
+       s_floatEnabled?cOn:cOff,"فعال/غیرفعال کردن قانون ریسک شناور",COL_TXT);
+
+   // آمار کلیدی در دو ردیف کوتاه
+   int tw=(PW-24-12)/4;
+   Tile("d1",12+3*(tw+4),272,tw,40,"روز معاملاتی",IntegerToString(c_tdays)+"/"+IntegerToString((int)s_mindays),c_tdays>=(int)s_mindays?cUp:COL_TXT);
+   Tile("d2",12+2*(tw+4),272,tw,40,"روز سپری‌شده",IntegerToString(c_elapsed),(s_maxdays>0&&c_elapsed>=(int)s_maxdays-3)?cWarn:COL_TXT);
+   Tile("d3",12+(tw+4),272,tw,40,"ریست روز",HMS((long)(g_dayKey+86400-TimeCurrent())),COL_MUTED);
+   Tile("d4",12,272,tw,40,"مانده امروز",dEn?Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
+   Btn("btn_reset","شروع چالش جدید",12,320,PW-24,28,COL_BTN2,"",COL_TXT);
+   g_yoff=0; ChartRedraw();
 }
 //+------------------------------------------------------------------+
 //| محاسبه، بررسی قوانین، رسم                                        |
