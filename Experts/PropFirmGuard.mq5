@@ -1969,9 +1969,21 @@ void OnDeinit(const int reason)
    if(g_atr != INVALID_HANDLE) IndicatorRelease(g_atr);
    ChartRedraw();
 }
-void OnTick()  { Update(); }
-void OnTimer() { Update(); }
-void OnTrade() { Update(); }
+//--- نگه‌داشتن نشانگرهای تاریخچه معاملات متاتریدر پشت پنل
+void SendTradeHistoryToBack()
+{
+   int total = ObjectsTotal(0, 0, -1);
+   for(int i = 0; i < total; i++)
+   {
+      string name = ObjectName(0, i, 0, -1);
+      if(StringFind(name, "autotrade") != 0) continue;
+      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+   }
+}
+
+void OnTick()  { Update(); SendTradeHistoryToBack(); }
+void OnTimer() { Update(); SendTradeHistoryToBack(); }
+void OnTrade() { Update(); SendTradeHistoryToBack(); }
 
 //--- جابه‌جایی همه اجزای پنل با هم
 void MovePanel(int dx, int dy)
