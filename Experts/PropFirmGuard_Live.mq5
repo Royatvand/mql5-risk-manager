@@ -97,6 +97,7 @@ int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت ک�
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
+string   g_protectionIssue = "";
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
 bool     g_warnDaily = false, g_warnTotal = false, g_warnRisk = false;
@@ -676,22 +677,52 @@ int CountTradingDays()
    return n;
 }
 
-void CloseEverything()
+bool TradeRequestSucceeded(bool sent)
 {
+   uint rc = trade.ResultRetcode();
+   return (sent && (rc == TRADE_RETCODE_DONE ||
+                    rc == TRADE_RETCODE_DONE_PARTIAL ||
+                    rc == TRADE_RETCODE_PLACED ||
+                    rc == TRADE_RETCODE_NO_CHANGES));
+}
+
+void SetProtectionFailure(string action)
+{
+   g_protectionIssue = action + ": " + trade.ResultRetcodeDescription();
+}
+
+bool CloseEverything()
+{
+   bool allOk = true;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
       if(t > 0 && PositionSelectByTicket(t))
       {
          SetFillingFor(PositionGetString(POSITION_SYMBOL));
-         trade.PositionClose(t);
+         bool sent = trade.PositionClose(t);
+         if(!TradeRequestSucceeded(sent))
+         {
+            SetProtectionFailure("بستن پوزیشن ناموفق بود");
+            allOk = false;
+         }
       }
    }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong t = OrderGetTicket(i);
-      if(t > 0) trade.OrderDelete(t);
+      if(t > 0)
+      {
+         bool sent = trade.OrderDelete(t);
+         if(!TradeRequestSucceeded(sent))
+         {
+            SetProtectionFailure("حذف سفارش معلق ناموفق بود");
+            allOk = false;
+         }
+      }
    }
+   if(allOk) g_protectionIssue = "";
+   return allOk;
 }
 
 //+------------------------------------------------------------------+
@@ -778,8 +809,9 @@ void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
 }
 
 // Remove pending orders that violate per-trade or total open-risk limits.
-void EnforcePendingRisk()
+bool EnforcePendingRisk()
 {
+   bool allOk = true;
    double perTradeLimit = s_account * s_mtrade / 100.0;
 
    // First remove orders with missing/unreadable SL or excessive individual risk.
@@ -818,13 +850,18 @@ void EnforcePendingRisk()
       bool unprotected = (s_floatEnabled && s_mfloat > 0 && invalidRisk);
       if(overSingle || unprotected)
       {
-         trade.OrderDelete(ticket);
+         bool sent = trade.OrderDelete(ticket);
+         if(!TradeRequestSucceeded(sent))
+         {
+            SetProtectionFailure("حذف سفارش معلق پرریسک ناموفق بود");
+            allOk = false;
+         }
       }
    }
 
    // If total exposure is still over the floating-risk limit, cancel newest
    // pending orders first; open positions are handled by EnforceRisk below.
-   if(!s_floatEnabled || s_mfloat <= 0) return;
+   if(!s_floatEnabled || s_mfloat <= 0) return allOk;
    double totalLimit = s_account * s_mfloat / 100.0;
    double openRisk = 0, pendingRisk = 0, pendingPnlAtSL = 0;
    int pendingNoSL = 0;
@@ -855,18 +892,25 @@ void EnforcePendingRisk()
          }
       }
       if(newestTicket == 0) break;
-      if(!trade.OrderDelete(newestTicket)) break;
+      bool deleted = trade.OrderDelete(newestTicket);
+      if(!TradeRequestSucceeded(deleted))
+      {
+         SetProtectionFailure("حذف سفارش معلق برای کاهش ریسک کل ناموفق بود");
+         allOk = false;
+         break;
+      }
 
       CalcRisk();
       CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
       openRisk = c_totalRisk;
    }
+   return allOk;
 }
 
-void EnforceRisk()
+bool EnforceRisk()
 {
-   if(!s_auto) return;
-   EnforcePendingRisk();
+   if(!s_auto) return true;
+   bool allOk = EnforcePendingRisk();
    //--- حداکثر ریسک هر معامله
    if(s_mtrade > 0)
    {
@@ -878,14 +922,24 @@ void EnforceRisk()
          if(PositionGetDouble(POSITION_SL) <= 0)
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
-            trade.PositionClose(t);
+            bool sent = trade.PositionClose(t);
+            if(!TradeRequestSucceeded(sent))
+            {
+               SetProtectionFailure("بستن پوزیشن بدون SL ناموفق بود");
+               allOk = false;
+            }
             continue;
          }
          double pnl; double r = PosRisk(pnl);
          if(r > lim + 0.01)
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
-            trade.PositionClose(t);
+            bool sent = trade.PositionClose(t);
+            if(!TradeRequestSucceeded(sent))
+            {
+               SetProtectionFailure("بستن پوزیشن با ریسک بیش از حد ناموفق بود");
+               allOk = false;
+            }
          }
       }
    }
@@ -908,10 +962,18 @@ void EnforceRisk()
          }
          if(best == 0) break;
          if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
-         trade.PositionClose(best);
+         bool sent = trade.PositionClose(best);
+         if(!TradeRequestSucceeded(sent))
+         {
+            SetProtectionFailure("بستن پوزیشن برای کاهش ریسک شناور ناموفق بود");
+            allOk = false;
+            break;
+         }
          CalcRisk();
       }
    }
+   if(allOk) g_protectionIssue = "";
+   return allOk;
 }
 
 //+------------------------------------------------------------------+
@@ -1037,6 +1099,13 @@ void GetStatus(string &st, color &sc, string &sh)
       st = "اتصال به سرور معاملاتی برقرار نیست";
       sh = "Offline";
       sc = cWarn;
+      return;
+   }
+   if(g_protectionIssue != "")
+   {
+      st = "اقدام حفاظتی ناموفق: " + g_protectionIssue;
+      sh = "Protection Failed";
+      sc = cDown;
       return;
    }
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
