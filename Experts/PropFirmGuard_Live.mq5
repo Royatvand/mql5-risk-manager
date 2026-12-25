@@ -1087,6 +1087,21 @@ void Tile(string id, int rx, int ry, int w, int h, string label, string value, c
 void GetStatus(string &st, color &sc, string &sh)
 {
    bool dEn = s_daily > 0, tEn = s_max > 0;
+
+   if(g_protectionIssue != "")
+   {
+      st = "اقدام حفاظتی ناموفق: " + g_protectionIssue;
+      sh = "Protection Failed";
+      sc = cDown;
+      return;
+   }
+   switch(g_blocked)
+   {
+      case 1:  st = "نقض زیان روزانه - معامله مسدود"; sh = "نقض روزانه";    sc = cDown; return;
+      case 2:  st = "نقض افت کل - چالش شکست خورد";    sh = "شکست";         sc = cDown; return;
+      case 3:  st = "تبریک! چالش موفق شد";            sh = "موفق";         sc = cInfo; return;
+      case 4:  st = "مهلت چالش تمام شد";              sh = "پایان مهلت";   sc = cDown; return;
+   }
    if(!g_liveReady)
    {
       st = g_liveReason;
@@ -1101,13 +1116,6 @@ void GetStatus(string &st, color &sc, string &sh)
       sc = cWarn;
       return;
    }
-   if(g_protectionIssue != "")
-   {
-      st = "اقدام حفاظتی ناموفق: " + g_protectionIssue;
-      sh = "Protection Failed";
-      sc = cDown;
-      return;
-   }
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
       !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) ||
       !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
@@ -1116,13 +1124,6 @@ void GetStatus(string &st, color &sc, string &sh)
       sh = "Monitor Only";
       sc = cWarn;
       return;
-   }
-   switch(g_blocked)
-   {
-      case 1:  st = "نقض زیان روزانه - معامله مسدود"; sh = "نقض روزانه";    sc = cDown; return;
-      case 2:  st = "نقض افت کل - چالش شکست خورد";    sh = "شکست";         sc = cDown; return;
-      case 3:  st = "تبریک! چالش موفق شد";            sh = "موفق";         sc = cInfo; return;
-      case 4:  st = "مهلت چالش تمام شد";              sh = "پایان مهلت";   sc = cDown; return;
    }
    if(dEn && c_dailyLimit > 0 && c_dailyLoss / c_dailyLimit >= s_warn / 100.0)
    { st = "خطر - نزدیک حد زیان روزانه"; sh = "خطر"; sc = cWarn; return; }
@@ -2385,7 +2386,6 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       if(tEn && totalLeft <= 0 && g_blocked != 2)
       {
          g_blocked = 2; SaveState();
-         if(s_auto) CloseEverything();
 
       }
       else if(dEn && c_dailyLeft <= 0 && g_blocked == 0)
@@ -2699,7 +2699,16 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
       else if(k == "btn_def")
       {
          double fixedStartBalance = g_startBalance;
-         LoadDefaults(); s_account = fixedStartBalance; SaveSettings(); g_dayKey = 0; Redraw();
+         LoadDefaults();
+         s_alerts = false;
+         s_account = fixedStartBalance;
+         g_dayKey = 0;
+         if(s_higher && !g_manualFreshStart) g_dayRefVerified = false;
+         RefreshLiveReadiness();
+         SaveSettings();
+         SaveState();
+         Update();
+         Redraw();
       }
       else if(StringFind(k, "mt") == 0)
       {
