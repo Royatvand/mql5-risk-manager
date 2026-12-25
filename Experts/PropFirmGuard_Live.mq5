@@ -687,9 +687,96 @@ void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
    }
 }
 
+// Remove pending orders that violate per-trade or total open-risk limits.
+void EnforcePendingRisk()
+{
+   double perTradeLimit = s_account * s_mtrade / 100.0;
+
+   // First remove orders with missing/unreadable SL or excessive individual risk.
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0) continue;
+
+      ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      bool buy = (type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP ||
+                  type == ORDER_TYPE_BUY_STOP_LIMIT);
+      bool sell = (type == ORDER_TYPE_SELL_LIMIT || type == ORDER_TYPE_SELL_STOP ||
+                   type == ORDER_TYPE_SELL_STOP_LIMIT);
+      if(!buy && !sell) continue;
+
+      double sl = OrderGetDouble(ORDER_SL);
+      double volume = OrderGetDouble(ORDER_VOLUME_CURRENT);
+      double entry = OrderGetDouble(ORDER_PRICE_OPEN);
+      if(type == ORDER_TYPE_BUY_STOP_LIMIT || type == ORDER_TYPE_SELL_STOP_LIMIT)
+      {
+         double stopLimitPrice = OrderGetDouble(ORDER_PRICE_STOPLIMIT);
+         if(stopLimitPrice > 0) entry = stopLimitPrice;
+      }
+
+      bool invalidRisk = (sl <= 0 || volume <= 0 || entry <= 0);
+      double pnl = 0;
+      if(!invalidRisk)
+      {
+         ENUM_ORDER_TYPE calcType = buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+         if(!OrderCalcProfit(calcType, OrderGetString(ORDER_SYMBOL), volume, entry, sl, pnl))
+            invalidRisk = true;
+      }
+
+      double risk = (pnl < 0) ? -pnl : 0;
+      bool overSingle = (s_mtrade > 0 && (invalidRisk || risk > perTradeLimit + 0.01));
+      bool unprotected = (s_floatEnabled && s_mfloat > 0 && invalidRisk);
+      if(overSingle || unprotected)
+      {
+         trade.OrderDelete(ticket);
+      }
+   }
+
+   // If total exposure is still over the floating-risk limit, cancel newest
+   // pending orders first; open positions are handled by EnforceRisk below.
+   if(!s_floatEnabled || s_mfloat <= 0) return;
+   double totalLimit = s_account * s_mfloat / 100.0;
+   double openRisk = 0, pendingRisk = 0, pendingPnlAtSL = 0;
+   int noSL = 0, pendingNoSL = 0;
+   CalcRisk();
+   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
+   openRisk = c_totalRisk;
+
+   int guard = 0;
+   while((openRisk + pendingRisk > totalLimit + 0.01 || c_noSL + pendingNoSL > 0) &&
+         OrdersTotal() > 0 && guard++ < 50)
+   {
+      ulong newestTicket = 0;
+      datetime newestTime = 0;
+      for(int i = 0; i < OrdersTotal(); i++)
+      {
+         ulong ticket = OrderGetTicket(i);
+         if(ticket == 0) continue;
+         ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+         bool pending = (type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_SELL_LIMIT ||
+                         type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_SELL_STOP ||
+                         type == ORDER_TYPE_BUY_STOP_LIMIT || type == ORDER_TYPE_SELL_STOP_LIMIT);
+         if(!pending) continue;
+         datetime setup = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+         if(newestTicket == 0 || setup >= newestTime)
+         {
+            newestTicket = ticket;
+            newestTime = setup;
+         }
+      }
+      if(newestTicket == 0) break;
+      if(!trade.OrderDelete(newestTicket)) break;
+
+      CalcRisk();
+      CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
+      openRisk = c_totalRisk;
+   }
+}
+
 void EnforceRisk()
 {
    if(!s_auto) return;
+   EnforcePendingRisk();
    //--- حداکثر ریسک هر معامله
    if(s_mtrade > 0)
    {
