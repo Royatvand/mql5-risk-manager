@@ -1842,7 +1842,8 @@ void Update()
 
    //--- تارگت
    c_target = s_account * s_target / 100.0;
-   c_profit = c_bal - s_account;
+   // Target progress must include floating P/L, matching the live Equity figures above.
+   c_profit = c_eq - s_account;
    c_pRatio = c_target > 0 ? c_profit / c_target : 0;
 
    c_tdays   = CountTradingDays();
