@@ -914,7 +914,7 @@ void DrawStatus()
       dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2) : "بدون محدودیت",
       dEn ? DoubleToString(dRatio*100,0)+"%" : "OFF",
       dRatio,dEn?RatioColor(dRatio):COL_MUTED,dEn);
-   CompactStatusCard("ct",xR,130,cw,62,"افت کل"+string(s_trailing?" شناور":" ثابت"),
+   CompactStatusCard("ct",xR,130,cw,62,"Max Drawdown"+string(s_trailing?" (Trailing)":" (Fixed)"),
       tEn ? Money(c_ddUsed,2)+" / "+Money(c_ddLimit,2) : "بدون محدودیت",
       tEn ? DoubleToString(c_ddRatio*100,0)+"%" : "OFF",
       tRatio,tEn?RatioColor(tRatio):COL_MUTED,tEn);
