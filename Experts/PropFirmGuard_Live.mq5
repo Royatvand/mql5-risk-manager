@@ -790,7 +790,7 @@ double PosRisk(double &pnlAtSL)
    ENUM_ORDER_TYPE ot = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double p = 0;
    if(!OrderCalcProfit(ot, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME),
-                       PositionGetDouble(POSITION_PRICE_OPEN), sl, p)) return 0;
+                       PositionGetDouble(POSITION_PRICE_OPEN), sl, p)) return -1.0;
    pnlAtSL = p;
    return (p < 0) ? -p : 0;
 }
@@ -809,6 +809,13 @@ void CalcRisk()
          continue;
       }
       double pnl; double r = PosRisk(pnl);
+      if(r < 0)
+      {
+         // SL exists but broker profit conversion failed: risk is unknown, not zero.
+         c_noSL++;
+         c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+         continue;
+      }
       c_totalRisk += r;
       c_slPnl += pnl;
    }
@@ -984,7 +991,7 @@ bool EnforceRisk()
             continue;
          }
          double pnl; double r = PosRisk(pnl);
-         if(r > lim + 0.01)
+         if(r < 0 || r > lim + 0.01)
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
             bool sent = trade.PositionClose(t);
@@ -1011,7 +1018,8 @@ bool EnforceRisk()
             if(t == 0 || !PositionSelectByTicket(t)) continue;
             double pnl; double r = PosRisk(pnl);
             datetime tm = (datetime)PositionGetInteger(POSITION_TIME);
-            if((PositionGetDouble(POSITION_SL) <= 0 || r > 0) && tm >= bt){ best = t; bt = tm; }
+            if((PositionGetDouble(POSITION_SL) <= 0 || r < 0 || r > 0) && tm >= bt)
+            { best = t; bt = tm; }
          }
          if(best == 0) break;
          if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
