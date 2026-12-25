@@ -2526,16 +2526,20 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    c_elapsed = (int)((now - g_start) / 86400);
 
    //--- نقض و موفقیت
-   if(g_liveReady && (g_blocked == 0 || g_blocked == 3))
+   if(g_liveReady)
    {
-      if(tEn && totalLeft <= 0 && g_blocked != 2)
+      // Max Drawdown is an account-level failure and takes priority over
+      // an earlier daily block, including when Auto Close is disabled.
+      if(tEn && totalLeft <= 0 && g_blocked != 2 && g_blocked != 4)
       {
-         g_blocked = 2; SaveState();
-
+         g_blocked = 2;
+         SaveState();
       }
-      else if(dEn && c_dailyLeft <= 0 && g_blocked == 0)
+      else if(dEn && c_dailyLeft <= 0 &&
+              (g_blocked == 0 || g_blocked == 3))
       {
-         g_blocked = 1; SaveState();
+         g_blocked = 1;
+         SaveState();
       }
    }
    if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target &&
