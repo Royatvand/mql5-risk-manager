@@ -11,10 +11,10 @@
 CTrade trade;
 
 //--- تنظیمات چالش Live
-// برای شروع چالش تازه، هر سه مقدار را صفر بگذارید.
-// برای اتصال به چالش در حال اجرا، بالانس اولیه و تاریخ شروع را وارد کنید.
+// برای شروع چالش تازه، مقادیر شروع و مرجع روزانه را صفر بگذارید.
+// برای اتصال به چالش در حال اجرا، بالانس اولیه، تاریخ شروع و مرجع روز جاری را وارد کنید.
 // اگر Trailing فعال است، بالاترین Equity ثبت‌شده را نیز وارد کنید.
-// پس از Import، مقادیر بالانس و تاریخ را بدون تغییر نگه دارید تا مبنا ناخواسته عوض نشود.
+// پس از Import، تاریخ و سرمایه شروع را بدون تغییر نگه دارید تا مبنا ناخواسته عوض نشود.
 input double   InpLiveStartBalance = 0.0; // 0 = بالانس فعلی برای چالش تازه
 input datetime InpLiveStartDate    = 0;   // زمان سرور بروکر؛ 0 = همین لحظه برای چالش تازه
 input double   InpLivePeakEquity   = 0.0; // سقف Equity قبلی؛ برای چالش موجود با Trailing الزامی
@@ -436,8 +436,9 @@ double LiveBaselineSignature()
 
 double LiveRuleModeSignature()
 {
+   // Reset hour and daily-loss basis affect the daily reference; trailing
+   // remains independently protected by the peak-equity requirement.
    string raw = IntegerToString((long)s_reset) + "|" +
-                (s_trailing ? "1" : "0") + "|" +
                 (s_higher ? "1" : "0");
    ulong hash = 0;
    for(int i = 0; i < StringLen(raw); i++)
@@ -475,7 +476,9 @@ bool HasPriorTradingHistory(bool &historyAvailable)
 void InitializeLiveChallenge()
 {
    datetime now = TimeCurrent();
-   bool importing = (InpLiveStartBalance > 0 || InpLiveStartDate > 0 || InpLivePeakEquity > 0);
+   bool importing = (InpLiveStartBalance > 0 || InpLiveStartDate > 0 ||
+                     InpLivePeakEquity > 0 || InpLiveDailyReferenceEquity > 0 ||
+                     InpLiveDailyReferenceBalance > 0);
    bool balanceValid = (InpLiveStartBalance > 0);
    bool dateValid = (InpLiveStartDate > 0 && InpLiveStartDate <= now);
 
@@ -1306,7 +1309,7 @@ void DrawSettings()
       Lbl("n1", "Max Drawdown: " + (s_trailing ? "Trailing" : "Fixed") +
            "  |  Daily Loss Basis: " + (s_higher ? "Higher Equity/Balance" : "Balance"),
            PW - 22, y + 6, COL_TXT, 8, ANCHOR_RIGHT_UPPER, true);
-      Lbl("n2", "Daily reset: " + IntegerToString(s_reset) + ":00 server time (از ورودی اکسپرت)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "Daily reset: " + StringFormat("%02d:00", s_reset) + " server time (از ورودی اکسپرت)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
       Lbl("n3", "نوع قوانین در ورودی‌های اکسپرت تنظیم می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
    if(g_tab == 1)
@@ -2615,17 +2618,34 @@ int OnInit()
          }
       }
 
+      double currentModeSignature = LiveRuleModeSignature();
+      bool hasModeSignature = GlobalVariableCheck(PS + "modeSig");
+      bool modeChanged = !hasModeSignature ||
+         MathAbs(SGVGet("modeSig", -1) - currentModeSignature) > 0.5;
+      if(modeChanged)
+      {
+         // Old daily references were created under a different reset/basis.
+         // Do not carry them into the new rule interpretation.
+         g_dayKey = 0;
+         g_dayRef = 0;
+         g_dayRefVerified = false;
+         SGVSet("dayEq", 0);
+         SGVSet("dayEqKey", 0);
+         SGVSet("modeSig", currentModeSignature);
+         SaveState();
+      }
+
       double dailyRefSignature = LiveDailyReferenceSignature();
       bool hasDailyRefSignature = GlobalVariableCheck(PS + "dailyRefSig");
       bool dailyRefChanged = !hasDailyRefSignature ||
          MathAbs(SGVGet("dailyRefSig", -1) - dailyRefSignature) > 0.5 ||
-         (!hasDayRefVerified && !g_manualFreshStart);
+         modeChanged;
       if(dailyRefChanged)
       {
          SGVSet("dailyRefSig", dailyRefSignature);
          datetime todayKey = DayStart(TimeCurrent());
          double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
-         if(dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
+         if(!g_manualFreshStart && dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
          {
             g_dayKey = todayKey;
