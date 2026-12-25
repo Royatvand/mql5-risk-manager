@@ -2715,15 +2715,34 @@ int OnInit()
       }
 
       bool hasDayRefVerified = GlobalVariableCheck(PS + "dayRefVerified");
-      if(!hasDayRefVerified && s_higher)
+      if(!hasDayRefVerified)
       {
+         datetime currentDay = DayStart(TimeCurrent());
          g_dayRefVerified = false;
-         if(g_manualFreshStart && g_dayKey == DayStart(TimeCurrent()) &&
-            (datetime)SGVGet("dayEqKey", 0) == g_dayKey && SGVGet("dayEq", 0) > 0)
+
+         if(g_dayKey == currentDay)
          {
-            g_dayRefVerified = true;
-            SGVSet("dayRefVerified", 1);
+            if(s_higher && g_manualFreshStart &&
+               (datetime)SGVGet("dayEqKey", 0) == currentDay &&
+               SGVGet("dayEq", 0) > 0)
+            {
+               g_dayRef = SGVGet("dayEq", 0);
+               g_dayRefVerified = true;
+            }
+            else if(!s_higher)
+            {
+               double reconstructedBalance = 0;
+               if(BalAtDayStart(currentDay, reconstructedBalance))
+               {
+                  g_dayRef = reconstructedBalance;
+                  SGVSet("dayEq", reconstructedBalance);
+                  SGVSet("dayEqKey", (double)currentDay);
+                  g_dayRefVerified = true;
+               }
+            }
          }
+         SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
+         SaveState();
       }
 
       double dailyRefSignature = LiveDailyReferenceSignature();
