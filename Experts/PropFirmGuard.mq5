@@ -1879,7 +1879,7 @@ void Redraw()
    else DrawStatus();
 }
 
-void Update()
+void Update(bool refreshStats = true, bool drawPanel = true)
 {
    datetime now = TimeCurrent();
    c_bal = AccountInfoDouble(ACCOUNT_BALANCE);
@@ -1945,7 +1945,7 @@ void Update()
    c_profit = c_eq - s_account;
    c_pRatio = c_target > 0 ? c_profit / c_target : 0;
 
-   c_tdays   = CountTradingDays();
+   if(refreshStats) c_tdays = CountTradingDays();
    c_elapsed = (int)((now - g_start) / 86400);
 
    //--- نقض و موفقیت
@@ -2000,7 +2000,7 @@ void Update()
    TrailTick();
    PlanTick();
 
-   if(!g_drag && g_pl_drag == 0)
+   if(drawPanel && !g_drag && g_pl_drag == 0)
    {
       if(g_page == 0) DrawStatus();
       else if(g_page == 2)
@@ -2064,9 +2064,9 @@ void SendTradeHistoryToBack()
    }
 }
 
-void OnTick()  { Update(); SendTradeHistoryToBack(); }
-void OnTimer() { Update(); SendTradeHistoryToBack(); }
-void OnTrade() { Update(); SendTradeHistoryToBack(); }
+void OnTick()  { Update(false, false); }
+void OnTimer() { Update(true, true); SendTradeHistoryToBack(); }
+void OnTrade() { Update(true, true); SendTradeHistoryToBack(); }
 
 //--- جابه‌جایی همه اجزای پنل با هم
 void MovePanel(int dx, int dy)
