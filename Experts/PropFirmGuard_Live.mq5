@@ -92,7 +92,7 @@ ENUM_CHART_PROPERTY_INTEGER OP[4] = {CHART_SHOW_GRID, CHART_SHOW_ASK_LINE, CHART
 //--- وضعیت چالش
 string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
-datetime g_start, g_dayKey;
+datetime g_start, g_dayKey, g_lastStatsRefresh = 0;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false;
@@ -2425,7 +2425,11 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    c_profit = c_eq - s_account;
    c_pRatio = c_target > 0 ? c_profit / c_target : 0;
 
-   if(refreshStats) c_tdays = CountTradingDays();
+   if(refreshStats || now - g_lastStatsRefresh >= 60)
+   {
+      c_tdays = CountTradingDays();
+      g_lastStatsRefresh = now;
+   }
    c_elapsed = (int)((now - g_start) / 86400);
 
    //--- نقض و موفقیت
@@ -2633,7 +2637,7 @@ void SendTradeHistoryToBack()
 }
 
 void OnTick()  { Update(false, false); }
-void OnTimer() { Update(true, true); SendTradeHistoryToBack(); }
+void OnTimer() { Update(false, true); SendTradeHistoryToBack(); }
 void OnTrade() { Update(true, true); SendTradeHistoryToBack(); }
 
 //--- جابه‌جایی همه اجزای پنل با هم
