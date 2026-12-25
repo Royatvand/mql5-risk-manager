@@ -2137,6 +2137,11 @@ bool TrOn(ulong t){ return GlobalVariableCheck(PS + TrKey(t)); }
 
 bool ClosePct(ulong ticket, double pct)
 {
+   if(!CanSendLiveRequests())
+   {
+      Msg("اتصال یا مجوز ارسال درخواست معاملاتی فعال نیست.");
+      return false;
+   }
    if(!PositionSelectByTicket(ticket)) return false;
    string sym = PositionGetString(POSITION_SYMBOL);
    double vol = PositionGetDouble(POSITION_VOLUME);
@@ -2174,6 +2179,11 @@ bool ClosePct(ulong ticket, double pct)
 
 bool MoveToBE(ulong ticket)
 {
+   if(!CanSendLiveRequests())
+   {
+      Msg("اتصال یا مجوز اصلاح حد ضرر فعال نیست.");
+      return false;
+   }
    if(!PositionSelectByTicket(ticket)) return false;
    string sym = PositionGetString(POSITION_SYMBOL);
    bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
@@ -2225,6 +2235,11 @@ void ActTR()
 }
 void ActClose(ulong t)
 {
+   if(!CanSendLiveRequests())
+   {
+      Msg("اتصال یا مجوز بستن معامله فعال نیست.");
+      return;
+   }
    if(!PositionSelectByTicket(t)) return;
    SetFillingFor(PositionGetString(POSITION_SYMBOL));
    bool sent = trade.PositionClose(t);
