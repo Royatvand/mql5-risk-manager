@@ -2892,7 +2892,10 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    //--- مسدودی
    bool needsFullClose = (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 ||
                           (g_blocked == 3 && s_stop) || g_fullClosePending);
-   if(g_liveReady && s_auto && needsFullClose && CanSendLiveRequests() &&
+   // A previously recorded breach/close intent must survive later Setup or
+   // daily-reference uncertainty. It is safe to retry the account-wide close
+   // independently of the current challenge baseline readiness.
+   if(s_auto && needsFullClose && CanSendLiveRequests() &&
       (PositionsTotal() > 0 || OrdersTotal() > 0 || g_fullClosePending) &&
       (g_lastProtectionAttempt == 0 || now - g_lastProtectionAttempt >= 2))
    {
