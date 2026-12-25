@@ -36,8 +36,7 @@ input double InpMaxTradeRiskPct  = 0;       // حداکثر ریسک هر معا
 input bool   InpAutoClose        = true;    // بستن خودکار پس از نقض قانون
 input bool   InpUnblockNextDay   = true;    // رفع مسدودی زیان روزانه در روز بعد
 input bool   InpStopOnPass       = true;    // توقف معامله پس از موفقیت
-input double InpWarnPct          = 70.0;    // هشدار در این درصد از حد مجاز
-input bool   InpAlerts           = false;   // در Live Edition اعلان صوتی/پاپ‌آپ غیرفعال است
+input double InpWarnPct          = 70.0;    // شروع نمایش وضعیت زرد در این درصد از حد مجاز
 input long   InpMagic            = 5150150; // مجیک نامبر معاملات پنل
 
 //--- تنظیمات زنده (قابل ویرایش از پنل)
@@ -454,7 +453,7 @@ void InitializeLiveChallenge()
       if(g_liveReady && HasPriorTradingHistory())
       {
          g_liveReady = false;
-         g_liveReason = "این حساب سابقه معامله دارد؛ بالانس و تاریخ شروع چالش را وارد کن یا چالش جدید را صریحاً شروع کن.";
+         g_liveReason = "سابقه معامله پیدا شد؛ مبنای چالش را وارد کن.";
       }
    }
    else
@@ -491,11 +490,11 @@ void InitializeLiveChallenge()
    if(!g_liveReady && g_liveReason == "")
    {
       if(!balanceValid || !dateValid)
-         g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
+         g_liveReason = "Start Balance یا Start Date نامعتبر است.";
       else if(s_trailing && InpLivePeakEquity <= 0)
-         g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
+         g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
       else
-         g_liveReason = "برای مبنای Equity روزانه، مرجع روز جاری و تاریخ آن را در ورودی Live وارد کن.";
+         g_liveReason = "Daily Reference Equity روز جاری لازم است.";
    }
    else if(g_liveReady) g_liveReason = "";
 
@@ -527,7 +526,7 @@ void RefreshLiveReadiness()
    else if(!peakValid)
       g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
    else
-      g_liveReason = "برای مبنای Equity روزانه، مرجع و تاریخ روز جاری را در ورودی Live وارد کن.";
+      g_liveReason = "Daily Reference Equity روز جاری لازم است.";
    SaveState();
 }
 
