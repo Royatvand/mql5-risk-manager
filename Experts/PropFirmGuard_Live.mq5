@@ -2687,11 +2687,15 @@ int OnInit()
    if(!hasSavedState || baselineInputsChanged)
    {
       int previousBlock = hasSavedState ? (int)SGVGet("blocked", 0) : 0;
+      bool previousFullClosePending = hasSavedState &&
+         SGVGet("fullClosePending", 0) > 0.5;
       InitializeLiveChallenge();
-      // Editing imported baselines must never silently erase a recorded violation.
-      if(hasSavedState && previousBlock != 0)
+      // Editing imported baselines must never silently erase a recorded violation
+      // or an account-wide close that has not yet been completed.
+      if(hasSavedState && (previousBlock != 0 || previousFullClosePending))
       {
-         g_blocked = previousBlock;
+         if(previousBlock != 0) g_blocked = previousBlock;
+         g_fullClosePending = previousFullClosePending;
          SaveState();
       }
    }
