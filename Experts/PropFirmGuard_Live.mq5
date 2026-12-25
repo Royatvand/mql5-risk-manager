@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.35 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.36 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.35"
+#property version   "1.36"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
