@@ -396,13 +396,13 @@ void SaveState()
 {
    SGVSet("start", (double)g_start); SGVSet("startBalance", g_startBalance);
    SGVSet("dayKey", (double)g_dayKey);
-   SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("peakVerified", g_peakVerified ? 1 : 0);
+   SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("peakOk", g_peakVerified ? 1 : 0);
    SGVSet("blocked", g_blocked);
    SGVSet("liveReady", g_liveReady ? 1 : 0);
-   SGVSet("manualFreshStart", g_manualFreshStart ? 1 : 0);
-   SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
-   SGVSet("dailyReferenceMustChange", g_dailyReferenceMustChange ? 1 : 0);
-   SGVSet("fullClosePending", g_fullClosePending ? 1 : 0);
+   SGVSet("freshStart", g_manualFreshStart ? 1 : 0);
+   SGVSet("dayRefOk", g_dayRefVerified ? 1 : 0);
+   SGVSet("dayRefNeed", g_dailyReferenceMustChange ? 1 : 0);
+   SGVSet("closePending", g_fullClosePending ? 1 : 0);
 }
 void LoadState()
 {
@@ -431,20 +431,20 @@ void LoadState()
    g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
    bool hasSavedPeak = GlobalVariableCheck(PS+"peak");
    g_peak = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
-   if(GlobalVariableCheck(PS+"peakVerified"))
-      g_peakVerified = (SGVGet("peakVerified", 0) > 0.5);
+   if(GlobalVariableCheck(PS+"peakOk") || GlobalVariableCheck(PS+"peakVerified"))
+      g_peakVerified = SGVGet("peakOk", SGVGet("peakVerified", 0)) > 0.5;
    else
    {
       // Older versions saved the peak but did not store an explicit confidence flag.
       g_peakVerified = (hasSavedPeak && g_peak > 0);
-      SGVSet("peakVerified", g_peakVerified ? 1 : 0);
+      SGVSet("peakOk", g_peakVerified ? 1 : 0);
    }
    g_blocked = (int)SGVGet("blocked", 0);
    g_liveReady = (SGVGet("liveReady", 1) > 0.5 && hasStartBalance);
-   g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
-   g_dayRefVerified = SGVGet("dayRefVerified", 0) > 0.5;
-   g_dailyReferenceMustChange = SGVGet("dailyReferenceMustChange", 0) > 0.5;
-   g_fullClosePending = SGVGet("fullClosePending", 0) > 0.5;
+   g_manualFreshStart = SGVGet("freshStart", SGVGet("manualFreshStart", 0)) > 0.5;
+   g_dayRefVerified = SGVGet("dayRefOk", SGVGet("dayRefVerified", 0)) > 0.5;
+   g_dailyReferenceMustChange = SGVGet("dayRefNeed", SGVGet("dailyReferenceMustChange", 0)) > 0.5;
+   g_fullClosePending = SGVGet("closePending", SGVGet("fullClosePending", 0)) > 0.5;
    if(!hasStartBalance)
       g_liveReason = "سرمایه شروع ذخیره نشده؛ Start Balance و Start Date معتبر را وارد کن.";
    else
@@ -2598,7 +2598,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    {
       g_peak = c_eq;
       SGVSet("peak", g_peak);
-      SGVSet("peakVerified", 1);
+      SGVSet("peakOk", 1);
    }
 
    if(g_fullClosePending && PositionsTotal() == 0 && OrdersTotal() == 0)
@@ -2753,7 +2753,7 @@ int OnInit()
    {
       int previousBlock = hasSavedState ? (int)SGVGet("blocked", 0) : 0;
       bool previousFullClosePending = hasSavedState &&
-         SGVGet("fullClosePending", 0) > 0.5;
+         SGVGet("closePending", 0) > 0.5;
       InitializeLiveChallenge();
       // Editing imported baselines must never silently erase a recorded violation
       // or an account-wide close that has not yet been completed.
@@ -2779,7 +2779,8 @@ int OnInit()
          SaveState();
       }
 
-      bool hasDayRefVerified = GlobalVariableCheck(PS + "dayRefVerified");
+      bool hasDayRefVerified = (GlobalVariableCheck(PS + "dayRefOk") ||
+         GlobalVariableCheck(PS + "dayRefVerified"));
       if(!hasDayRefVerified)
       {
          datetime currentDay = DayStart(TimeCurrent());
@@ -2806,7 +2807,7 @@ int OnInit()
                }
             }
          }
-         SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
+         SGVSet("dayRefOk", g_dayRefVerified ? 1 : 0);
          SaveState();
       }
 
