@@ -944,7 +944,7 @@ void DrawStatus()
    Tile("d1",12+3*(tw+4),272,tw,40,"روز معاملاتی",IntegerToString(c_tdays)+"/"+IntegerToString((int)s_mindays),c_tdays>=(int)s_mindays?cUp:COL_TXT);
    Tile("d2",12+2*(tw+4),272,tw,40,"روز سپری‌شده",IntegerToString(c_elapsed),(s_maxdays>0&&c_elapsed>=(int)s_maxdays-3)?cWarn:COL_TXT);
    Tile("d3",12+(tw+4),272,tw,40,"ریست روز",HMS((long)(g_dayKey+86400-TimeCurrent())),COL_MUTED);
-   Tile("d4",12,272,tw,40,"مانده امروز",dEn?Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
+   Tile("d4",12,272,tw,40,"مانده امروز",dEn?"$"+Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
    Btn("btn_reset","شروع چالش جدید",12,320,PW-24,28,COL_BTN2,"",COL_TXT);
    g_yoff=0; ChartRedraw();
 }
