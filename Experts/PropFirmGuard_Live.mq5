@@ -405,25 +405,36 @@ void SaveState()
 void LoadState()
 {
    g_start   = (datetime)SGVGet("start", (double)TimeCurrent());
-   // سرمایه شروع فقط یک بار ثبت می‌شود و با تغییر بالانس جاری عوض نمی‌شود.
-   if(GlobalVariableCheck(PS+"startBalance"))
-      g_startBalance = SGVGet("startBalance", AccountInfoDouble(ACCOUNT_BALANCE));
-   else
+   // Never silently replace a missing challenge baseline with today's balance.
+   bool hasStartBalance = GlobalVariableCheck(PS+"startBalance");
+   if(hasStartBalance)
+      g_startBalance = SGVGet("startBalance", 0);
+   else if(InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
+           InpLiveStartDate <= TimeCurrent())
    {
-      g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE); // سازگاری با نسخه‌های قدیمی
+      // Recover only from explicit user-supplied historical challenge inputs.
+      g_startBalance = InpLiveStartBalance;
+      g_start = InpLiveStartDate;
       SGVSet("startBalance", g_startBalance);
+      SGVSet("start", (double)g_start);
+      hasStartBalance = true;
    }
+   else
+      g_startBalance = 0;
    s_account = g_startBalance;
    g_dayKey  = (datetime)SGVGet("dayKey", 0);
    g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
    g_peak    = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
    g_blocked = (int)SGVGet("blocked", 0);
-   g_liveReady = SGVGet("liveReady", 1) > 0.5;
+   g_liveReady = (SGVGet("liveReady", 1) > 0.5 && hasStartBalance);
    g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
    g_dayRefVerified = SGVGet("dayRefVerified", 0) > 0.5;
    g_dailyReferenceMustChange = SGVGet("dailyReferenceMustChange", 0) > 0.5;
    g_fullClosePending = SGVGet("fullClosePending", 0) > 0.5;
-   g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
+   if(!hasStartBalance)
+      g_liveReason = "سرمایه شروع ذخیره نشده؛ Start Balance و Start Date معتبر را وارد کن.";
+   else
+      g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
 }
 
 // Hash the three import values. Changing them intentionally re-imports the challenge,
@@ -582,9 +593,10 @@ void InitializeLiveChallenge()
 
 void RefreshLiveReadiness()
 {
-   bool startValid = g_manualFreshStart ||
-                     (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
-                      InpLiveStartDate <= TimeCurrent());
+   bool startValid = (g_startBalance > 0 &&
+                     (g_manualFreshStart ||
+                      (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
+                       InpLiveStartDate <= TimeCurrent())));
    bool peakValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
    bool dailyRefValid = (!g_dailyReferenceMustChange &&
                          g_dayRefVerified && g_dayKey == DayStart(TimeCurrent()));
@@ -2822,7 +2834,7 @@ int OnInit()
       bool noOpenExposure = (PositionsTotal() == 0 && OrdersTotal() == 0);
       if(!hasImportedStart && !g_manualFreshStart)
          hasHistory = HasPriorTradingHistory(historyAvailable);
-      bool setupReady = (g_manualFreshStart || hasImportedStart) &&
+      bool setupReady = (g_startBalance > 0 && (g_manualFreshStart || hasImportedStart)) &&
                         (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0) &&
                         (!g_dailyReferenceMustChange && g_dayRefVerified &&
                          g_dayKey == DayStart(TimeCurrent()));
@@ -2838,7 +2850,9 @@ int OnInit()
       else
       {
          g_liveReady = false;
-         if(!hasImportedStart && !historyAvailable)
+         if(g_startBalance <= 0)
+            g_liveReason = "سرمایه شروع ذخیره نشده؛ Start Balance و Start Date معتبر را وارد کن.";
+         else if(!hasImportedStart && !historyAvailable)
             g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع تازه را تأیید کن.";
          else if(!hasImportedStart && hasHistory)
             g_liveReason = "سابقه معامله پیدا شد؛ اطلاعات شروع چالش را وارد کن.";
