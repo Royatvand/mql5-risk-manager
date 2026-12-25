@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard.mq5  v6.41 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard.mq5  v6.42 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "6.41"
+#property version   "6.42"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
 #include <Trade\Trade.mqh>
