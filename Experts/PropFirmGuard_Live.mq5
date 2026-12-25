@@ -377,6 +377,13 @@ void LoadSettings()
    for(int i=0;i<15;i++) NumSet(i, GVGet("s_"+NKEY[i], NumGet(i)));
    for(int i=0;i<10;i++) BoolSet(i, GVGet("s_"+BKEY[i], BoolGet(i) ? 1 : 0) > 0.5);
    s_floatEnabled = GVGet("s_floatEnabled", s_mfloat > 0 ? 1 : 0) > 0.5;
+
+   // These define the prop firm's rule interpretation and cannot be changed
+   // through the dashboard or overridden by stale saved settings.
+   s_trailing = InpTrailing;
+   s_higher = InpDailyFromHigher;
+   s_reset = InpResetHour;
+
    // Live Edition is intentionally silent even if old settings had alerts enabled.
    s_alerts = false;
    GVSet("s_alerts", 0);
@@ -421,6 +428,17 @@ double LiveBaselineSignature()
    // must not reset the challenge start date or clear an existing violation.
    string raw = DoubleToString(InpLiveStartBalance, 8) + "|" +
                 IntegerToString((long)InpLiveStartDate);
+   ulong hash = 0;
+   for(int i = 0; i < StringLen(raw); i++)
+      hash = (hash * 131 + (ulong)StringGetCharacter(raw, i)) % 2147483647;
+   return (double)hash;
+}
+
+double LiveRuleModeSignature()
+{
+   string raw = IntegerToString((long)s_reset) + "|" +
+                (s_trailing ? "1" : "0") + "|" +
+                (s_higher ? "1" : "0");
    ulong hash = 0;
    for(int i = 0; i < StringLen(raw); i++)
       hash = (hash * 131 + (ulong)StringGetCharacter(raw, i)) % 2147483647;
@@ -532,6 +550,7 @@ void InitializeLiveChallenge()
    else if(g_liveReady) g_liveReason = "";
 
    SGVSet("baselineSigV2", LiveBaselineSignature());
+   SGVSet("modeSig", LiveRuleModeSignature());
    // Save the current daily-reference inputs so stale values from an older
    // challenge are not reapplied after a confirmed fresh start.
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
@@ -573,6 +592,7 @@ void ResetChallenge()
    g_liveReason = g_liveReady ? "" : "بالانس حساب برای شروع چالش معتبر نیست.";
    g_warnDaily = g_warnTotal = g_warnRisk = false;
    SGVSet("baselineSigV2", LiveBaselineSignature());
+   SGVSet("modeSig", LiveRuleModeSignature());
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
 }
@@ -700,7 +720,6 @@ bool TradeRequestSucceeded(bool sent)
    uint rc = trade.ResultRetcode();
    return (sent && (rc == TRADE_RETCODE_DONE ||
                     rc == TRADE_RETCODE_DONE_PARTIAL ||
-                    rc == TRADE_RETCODE_PLACED ||
                     rc == TRADE_RETCODE_NO_CHANGES));
 }
 
@@ -1199,7 +1218,7 @@ int TabItems(int tab, int &it[])
 {
    // 0..9 = ردیف عددی، 100+b = کلید روشن/خاموش
    int n = 0;
-   if(tab == 0){ int a[] = {0,15,1,2,3,4,5,6}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
+   if(tab == 0){ int a[] = {0,15,1,2,3,4,5}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 1){ int a[] = {8,9,7}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 2){ int a[] = {102,103,104}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 3){ int a[] = {106,107}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
@@ -1287,7 +1306,8 @@ void DrawSettings()
       Lbl("n1", "Max Drawdown: " + (s_trailing ? "Trailing" : "Fixed") +
            "  |  Daily Loss Basis: " + (s_higher ? "Higher Equity/Balance" : "Balance"),
            PW - 22, y + 6, COL_TXT, 8, ANCHOR_RIGHT_UPPER, true);
-      Lbl("n2", "نوع قوانین از ورودی‌های اکسپرت تعیین می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "Daily reset: " + IntegerToString(s_reset) + ":00 server time (از ورودی اکسپرت)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n3", "نوع قوانین در ورودی‌های اکسپرت تنظیم می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
    if(g_tab == 1)
    {
