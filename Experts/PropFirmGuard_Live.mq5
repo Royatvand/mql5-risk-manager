@@ -1467,12 +1467,17 @@ double MinStopDist(string sym)
    return (MathMax(lv, 2.0) + 1.0) * pt;
 }
 
-void SetFillingFor(string sym)
+ENUM_ORDER_TYPE_FILLING GetFillingFor(string sym)
 {
    long fm = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
-   if((fm & SYMBOL_FILLING_FOK) != 0)      trade.SetTypeFilling(ORDER_FILLING_FOK);
-   else if((fm & SYMBOL_FILLING_IOC) != 0) trade.SetTypeFilling(ORDER_FILLING_IOC);
-   else                                    trade.SetTypeFilling(ORDER_FILLING_RETURN);
+   if((fm & SYMBOL_FILLING_FOK) != 0) return ORDER_FILLING_FOK;
+   if((fm & SYMBOL_FILLING_IOC) != 0) return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
+}
+
+void SetFillingFor(string sym)
+{
+   trade.SetTypeFilling(GetFillingFor(sym));
 }
 
 //--- بررسی قوانین پراپ برای یک ریسک جدید (رشته خالی = مشکلی نیست)
@@ -1914,30 +1919,79 @@ void PlaceOrder()
       Msg("مجوز معامله برای اکسپرت فعال نیست.");
       return;
    }
+
    trade.SetAsyncMode(false);
    CalcRisk();
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(ask <= 0 || bid <= 0){ Msg("قیمت لحظه‌ای نماد در دسترس نیست"); return; }
+
    if(!g_pl_pend)
-   {
-      double liveEntry = g_pl_dir > 0 ? ask : bid;
-      if(liveEntry <= 0){ Msg("قیمت لحظه‌ای نماد در دسترس نیست"); return; }
-      g_pl_entry = NormalizeDouble(liveEntry, _Digits);
-   }
+      g_pl_entry = NormalizeDouble(g_pl_dir > 0 ? ask : bid, _Digits);
+
    PlanCalc();
    if(g_pl_bad != ""){ Msg(g_pl_bad); return; }
    if(g_pl_rule != ""){ Msg("رد شد: " + g_pl_rule); return; }
 
-   // Pre-check available margin in account currency before sending a live request.
-   double requiredMargin = 0;
-   ENUM_ORDER_TYPE marginType = g_pl_dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-   if(!OrderCalcMargin(marginType, _Symbol, g_pl_lots, g_pl_entry, requiredMargin))
+   double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
+   ENUM_ORDER_TYPE orderType = (g_pl_dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
+   ENUM_ORDER_TYPE_TIME pendingTime = ORDER_TIME_GTC;
+   double orderPrice = g_pl_dir > 0 ? ask : bid;
+
+   if(g_pl_pend)
    {
-      Msg("محاسبه مارجین سفارش ممکن نشد.");
+      long expModes = SymbolInfoInteger(_Symbol, SYMBOL_EXPIRATION_MODE);
+      if((expModes & SYMBOL_EXPIRATION_GTC) == 0)
+      {
+         if((expModes & SYMBOL_EXPIRATION_DAY) != 0) pendingTime = ORDER_TIME_DAY;
+         else { Msg("این نماد از اعتبار سفارش معلق پشتیبانی نمی‌کند"); return; }
+      }
+
+      double minD = MinStopDist(_Symbol);
+      if(g_pl_dir > 0)
+      {
+         if(MathAbs(e - ask) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
+         orderType = (e < ask) ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_BUY_STOP;
+      }
+      else
+      {
+         if(MathAbs(e - bid) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
+         orderType = (e > bid) ? ORDER_TYPE_SELL_LIMIT : ORDER_TYPE_SELL_STOP;
+      }
+      orderPrice = e;
+   }
+
+   // Preflight the exact request, including current margin and broker-side constraints.
+   MqlTradeRequest request = {};
+   MqlTradeCheckResult check = {};
+   request.action       = g_pl_pend ? TRADE_ACTION_PENDING : TRADE_ACTION_DEAL;
+   request.magic        = InpMagic;
+   request.symbol       = _Symbol;
+   request.volume       = lots;
+   request.price        = orderPrice;
+   request.sl           = sl;
+   request.tp           = tp;
+   request.deviation    = 30;
+   request.type         = orderType;
+   request.type_filling = g_pl_pend ? ORDER_FILLING_RETURN : GetFillingFor(_Symbol);
+   request.type_time    = pendingTime;
+   request.comment      = "PFG Live";
+
+   bool checked = OrderCheck(request, check);
+   bool checkCodeOk = (check.retcode == 0 ||
+                       check.retcode == TRADE_RETCODE_DONE ||
+                       check.retcode == TRADE_RETCODE_PLACED ||
+                       check.retcode == TRADE_RETCODE_DONE_PARTIAL);
+   if(!checked || !checkCodeOk)
+   {
+      string detail = check.comment;
+      if(detail == "") detail = "retcode " + IntegerToString((int)check.retcode);
+      Msg("پیش‌بررسی سفارش رد شد: " + detail);
       return;
    }
-   if(requiredMargin > AccountInfoDouble(ACCOUNT_MARGIN_FREE))
+   if(check.margin_free < 0)
    {
-      Msg("مارجین آزاد برای این سفارش کافی نیست.");
+      Msg("مارجین آزاد پس از سفارش منفی می‌شود.");
       return;
    }
 
@@ -1945,36 +1999,25 @@ void PlaceOrder()
    else trade.SetTypeFilling(ORDER_FILLING_RETURN);
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(30);
-   double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
+
    bool ok = false;
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0, sl, tp, "PFG");
-      else             ok = trade.Sell(lots, _Symbol, 0, sl, tp, "PFG");
+      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, orderPrice, sl, tp, "PFG Live");
+      else             ok = trade.Sell(lots, _Symbol, orderPrice, sl, tp, "PFG Live");
    }
    else
    {
-      long expModes = SymbolInfoInteger(_Symbol, SYMBOL_EXPIRATION_MODE);
-      ENUM_ORDER_TYPE_TIME pendingTime = ORDER_TIME_GTC;
-      if((expModes & SYMBOL_EXPIRATION_GTC) == 0)
-      {
-         if((expModes & SYMBOL_EXPIRATION_DAY) != 0) pendingTime = ORDER_TIME_DAY;
-         else { Msg("این نماد از اعتبار سفارش معلق پشتیبانی نمی‌کند"); return; }
-      }
-      double minD = MinStopDist(_Symbol);
-      if(g_pl_dir > 0)
-      {
-         if(MathAbs(e - ask) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
-         ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG")
-                        : trade.BuyStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG");
-      }
-      else
-      {
-         if(MathAbs(e - bid) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
-         ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG")
-                        : trade.SellStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG");
-      }
+      if(orderType == ORDER_TYPE_BUY_LIMIT)
+         ok = trade.BuyLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG Live");
+      else if(orderType == ORDER_TYPE_BUY_STOP)
+         ok = trade.BuyStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG Live");
+      else if(orderType == ORDER_TYPE_SELL_LIMIT)
+         ok = trade.SellLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG Live");
+      else if(orderType == ORDER_TYPE_SELL_STOP)
+         ok = trade.SellStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG Live");
    }
+
    uint rc = trade.ResultRetcode();
    if(ok && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_PLACED || rc == TRADE_RETCODE_DONE_PARTIAL))
    {
