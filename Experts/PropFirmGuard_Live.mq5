@@ -518,28 +518,24 @@ void InitializeLiveChallenge()
    else if(g_liveReady) g_liveReason = "";
 
    SGVSet("baselineSigV2", LiveBaselineSignature());
+   // Save the current daily-reference inputs so stale values from an older
+   // challenge are not reapplied after a confirmed fresh start.
+   SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
 }
 
 void RefreshLiveReadiness()
 {
-   if(g_manualFreshStart)
-   {
-      g_liveReady = true;
-      g_liveReason = "";
-      SaveState();
-      return;
-   }
-
-   bool importedStart = (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
-                         InpLiveStartDate <= TimeCurrent());
-   bool peakValid = (!s_trailing || InpLivePeakEquity > 0);
+   bool startValid = g_manualFreshStart ||
+                     (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
+                      InpLiveStartDate <= TimeCurrent());
+   bool peakValid = (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0);
    bool dailyRefValid = (!s_higher ||
       (g_dayRefVerified && g_dayKey == DayStart(TimeCurrent())));
 
-   g_liveReady = importedStart && peakValid && dailyRefValid;
+   g_liveReady = startValid && peakValid && dailyRefValid;
    if(g_liveReady) g_liveReason = "";
-   else if(!importedStart)
+   else if(!startValid)
       g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
    else if(!peakValid)
       g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
@@ -564,6 +560,7 @@ void ResetChallenge()
    g_liveReason = g_liveReady ? "" : "بالانس حساب برای شروع چالش معتبر نیست.";
    g_warnDaily = g_warnTotal = g_warnRisk = false;
    SGVSet("baselineSigV2", LiveBaselineSignature());
+   SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
 }
 
@@ -2347,7 +2344,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
 
-   if(g_liveReady && !g_manualFreshStart && s_higher &&
+   if(g_liveReady && s_higher &&
       (!g_dayRefVerified || g_dayKey != ds))
    {
       g_liveReady = false;
@@ -2490,8 +2487,16 @@ int OnInit()
       }
 
       bool hasDayRefVerified = GlobalVariableCheck(PS + "dayRefVerified");
-      if(!hasDayRefVerified && s_higher && !g_manualFreshStart)
+      if(!hasDayRefVerified && s_higher)
+      {
          g_dayRefVerified = false;
+         if(g_manualFreshStart && g_dayKey == DayStart(TimeCurrent()) &&
+            (datetime)SGVGet("dayEqKey", 0) == g_dayKey && SGVGet("dayEq", 0) > 0)
+         {
+            g_dayRefVerified = true;
+            SGVSet("dayRefVerified", 1);
+         }
+      }
 
       double dailyRefSignature = LiveDailyReferenceSignature();
       bool hasDailyRefSignature = GlobalVariableCheck(PS + "dailyRefSig");
@@ -2502,8 +2507,7 @@ int OnInit()
       {
          SGVSet("dailyRefSig", dailyRefSignature);
          datetime todayKey = DayStart(TimeCurrent());
-         if(!g_manualFreshStart && InpLiveDailyReferenceEquity > 0 &&
-            InpLiveDailyReferenceDate > 0 &&
+         if(InpLiveDailyReferenceEquity > 0 && InpLiveDailyReferenceDate > 0 &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
          {
             g_dayKey = todayKey;
@@ -2519,11 +2523,10 @@ int OnInit()
                                InpLiveStartDate <= TimeCurrent());
       bool historyAvailable = false;
       bool hasHistory = HasPriorTradingHistory(historyAvailable);
-      bool setupReady = g_manualFreshStart ||
-                        (hasImportedStart &&
-                         (!s_trailing || InpLivePeakEquity > 0) &&
-                         (!s_higher || (g_dayRefVerified &&
-                                        g_dayKey == DayStart(TimeCurrent()))));
+      bool setupReady = (g_manualFreshStart || hasImportedStart) &&
+                        (g_manualFreshStart || !s_trailing || InpLivePeakEquity > 0) &&
+                        (!s_higher || (g_dayRefVerified &&
+                                       g_dayKey == DayStart(TimeCurrent())));
       if(setupReady)
       {
          if(!g_liveReady)
@@ -2777,7 +2780,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
                if(key == "higher")
                {
                   g_dayKey = 0;
-                  if(s_higher && !g_manualFreshStart) g_dayRefVerified = false;
+                  if(s_higher) g_dayRefVerified = false;
                }
                if(key == "trail" || key == "higher") RefreshLiveReadiness();
                SaveSettings();
