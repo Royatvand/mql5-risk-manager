@@ -1897,12 +1897,9 @@ int OnInit()
    LoadSettings();
    if(!GlobalVariableCheck(P + "start"))
    {
+      // اولین اتصال: ResetChallenge بالانس واقعی همین لحظه را ثبت می‌کند.
+      // سرمایه شروع نباید با بالانس ابتدای روز جایگزین شود.
       ResetChallenge();
-      // اولین اتصال: مبنا = بالانس ابتدای امروز تا معاملات امروز هم حساب شوند
-      g_startBalance = BalAtDayStart(DayStart(TimeCurrent()));
-      s_account = g_startBalance;
-      g_fresh = false;
-      SaveState();
    }
    else LoadState();
    // Keep persisted day key so daily-unblock logic survives terminal restarts.
@@ -2113,15 +2110,16 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
       {
          string tx2 = NormNum(ObjectGetString(0, sp, OBJPROP_TEXT));
          double v2 = StringToDouble(tx2);
-         if(StringLen(tx2) > 0 && v2 >= (key == "account" ? 1.0 : 0.0))
+         if(key == "account")
          {
-            if(key == "account")
-            {
-               g_startBalance = v2; s_account = v2;
-               g_peak = MathMax(c_eq, v2);
-               SaveSettings(); GVSet("peak", g_peak);
-            }
-            else g_start = TimeCurrent() - (datetime)((long)MathRound(v2) * 86400);
+            // سرمایه اولیه فقط از بالانس واقعی هنگام شروع/ریست چالش می‌آید؛
+            // ویرایش دستی این فیلد نباید مبنای محاسبات را تغییر دهد.
+            Update(); Redraw();
+            return;
+         }
+         if(StringLen(tx2) > 0 && v2 >= 0.0)
+         {
+            g_start = TimeCurrent() - (datetime)((long)MathRound(v2) * 86400);
             SaveState();
          }
          Update(); Redraw();
