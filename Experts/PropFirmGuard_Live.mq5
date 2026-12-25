@@ -2818,6 +2818,8 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       if(tEn && totalLeft <= 0 && g_blocked != 2 && g_blocked != 4)
       {
          g_blocked = 2;
+         if(s_auto && (PositionsTotal() > 0 || OrdersTotal() > 0))
+            g_fullClosePending = true;
          SaveState();
          GlobalVariablesFlush();
       }
@@ -2825,6 +2827,8 @@ void Update(bool refreshStats = true, bool drawPanel = true)
               (g_blocked == 0 || g_blocked == 3))
       {
          g_blocked = 1;
+         if(s_auto && (PositionsTotal() > 0 || OrdersTotal() > 0))
+            g_fullClosePending = true;
          SaveState();
          GlobalVariablesFlush();
       }
@@ -2832,12 +2836,18 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target &&
       c_tdays >= (int)s_mindays && PositionsTotal() == 0 && OrdersTotal() == 0)
    {
-      g_blocked = 3; SaveState(); GlobalVariablesFlush();
+      g_blocked = 3;
+      if(s_auto && s_stop && (PositionsTotal() > 0 || OrdersTotal() > 0))
+         g_fullClosePending = true;
+      SaveState(); GlobalVariablesFlush();
 
    }
    if(g_liveReady && g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
    {
-      g_blocked = 4; SaveState(); GlobalVariablesFlush();
+      g_blocked = 4;
+      if(s_auto && (PositionsTotal() > 0 || OrdersTotal() > 0))
+         g_fullClosePending = true;
+      SaveState(); GlobalVariablesFlush();
 
    }
 
