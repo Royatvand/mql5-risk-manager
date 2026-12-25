@@ -3246,22 +3246,9 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
    {
       if(StringFind(k, "e_") != 0) return;
       string key = StringSubstr(k, 2);
-      if(key == "account" || key == "back")
+      if(key == "account")
       {
-         string tx2 = NormNum(ObjectGetString(0, sp, OBJPROP_TEXT));
-         double v2 = StringToDouble(tx2);
-         if(key == "account")
-         {
-            // سرمایه اولیه فقط از بالانس واقعی هنگام شروع/ریست چالش می‌آید؛
-            // ویرایش دستی این فیلد نباید مبنای محاسبات را تغییر دهد.
-            Update(); Redraw();
-            return;
-         }
-         if(StringLen(tx2) > 0 && v2 >= 0.0)
-         {
-            g_start = TimeCurrent() - (datetime)((long)MathRound(v2) * 86400);
-            SaveState();
-         }
+         // Start capital is fixed from the challenge baseline and cannot be edited here.
          Update(); Redraw();
          return;
       }
