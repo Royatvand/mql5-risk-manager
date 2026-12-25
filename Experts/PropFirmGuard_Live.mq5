@@ -2426,7 +2426,8 @@ int OnInit()
       {
          SGVSet("dailyRefSig", dailyRefSignature);
          datetime todayKey = DayStart(TimeCurrent());
-         if(InpLiveDailyReferenceEquity > 0 && InpLiveDailyReferenceDate > 0 &&
+         if(!g_manualFreshStart && InpLiveDailyReferenceEquity > 0 &&
+            InpLiveDailyReferenceDate > 0 &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
          {
             g_dayKey = todayKey;
@@ -2456,7 +2457,14 @@ int OnInit()
       else if(!setupReady && g_liveReady)
       {
          g_liveReady = false;
-         g_liveReason = "اطلاعات شروع یا سقف Equity چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
+         if(!hasImportedStart && !historyAvailable)
+            g_liveReason = "تاریخچه حساب در دسترس نیست؛ اتصال را بررسی کن یا شروع تازه را تأیید کن.";
+         else if(!hasImportedStart && hasHistory)
+            g_liveReason = "سابقه معامله پیدا شد؛ اطلاعات شروع چالش را وارد کن.";
+         else if(s_trailing && InpLivePeakEquity <= 0)
+            g_liveReason = "برای Trailing، Peak Equity قبلی لازم است.";
+         else
+            g_liveReason = "Daily Reference Equity روز جاری لازم است.";
          SaveState();
       }
    }
