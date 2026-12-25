@@ -600,7 +600,7 @@ void ResetChallenge()
    g_blocked = 0;
    g_liveReady = (g_startBalance > 0);
    g_liveReason = g_liveReady ? "" : "بالانس حساب برای شروع چالش معتبر نیست.";
-   g_warnDaily = g_warnTotal = g_warnRisk = false;
+
    SGVSet("baselineSigV2", LiveBaselineSignature());
    SGVSet("modeSig", LiveRuleModeSignature());
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
@@ -2704,7 +2704,7 @@ int OnInit()
       }
    }
    // Keep persisted day key so daily-unblock logic survives terminal restarts.
-   g_recovering = true;
+
    LoadLayout();
    g_theme = (int)GVGet("theme", 0);
    if(g_theme < 0 || g_theme > 5) g_theme = 0;
@@ -3008,7 +3008,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
             NumSet(i, v);
             SaveSettings();
             
-            if(key == "warn") {  }
+            
          }
          else Print("PropFirmGuard: مقدار نامعتبر برای ", key);
          Update();
