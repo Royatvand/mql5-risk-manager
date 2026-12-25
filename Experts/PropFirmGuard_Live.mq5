@@ -101,6 +101,7 @@ bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false;
 string   g_liveReason = "", g_accountMode = "DEMO";
 string   g_protectionIssue = "";
+bool     g_fullClosePending = false;
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
 
@@ -398,6 +399,7 @@ void SaveState()
    SGVSet("liveReady", g_liveReady ? 1 : 0);
    SGVSet("manualFreshStart", g_manualFreshStart ? 1 : 0);
    SGVSet("dayRefVerified", g_dayRefVerified ? 1 : 0);
+   SGVSet("fullClosePending", g_fullClosePending ? 1 : 0);
 }
 void LoadState()
 {
@@ -418,6 +420,7 @@ void LoadState()
    g_liveReady = SGVGet("liveReady", 1) > 0.5;
    g_manualFreshStart = SGVGet("manualFreshStart", 0) > 0.5;
    g_dayRefVerified = SGVGet("dayRefVerified", 0) > 0.5;
+   g_fullClosePending = SGVGet("fullClosePending", 0) > 0.5;
    g_liveReason = g_liveReady ? "" : "اطلاعات شروع چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
 }
 
@@ -603,6 +606,7 @@ void ResetChallenge()
    SGVSet("dayEq", 0);
    SGVSet("dayEqKey", 0);
    g_protectionIssue = "";
+   g_fullClosePending = false;
    g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
    g_blocked = 0;
    g_liveReady = (g_startBalance > 0);
@@ -775,6 +779,8 @@ bool CloseEverything()
          }
       }
    }
+   g_fullClosePending = !allOk;
+   SaveState();
    if(allOk) g_protectionIssue = "";
    return allOk;
 }
@@ -2567,9 +2573,9 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    //--- مسدودی
    bool needsFullClose = (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 ||
-                          (g_blocked == 3 && s_stop));
+                          (g_blocked == 3 && s_stop) || g_fullClosePending);
    if(g_liveReady && s_auto && needsFullClose && CanSendLiveRequests() &&
-      (PositionsTotal() > 0 || OrdersTotal() > 0) &&
+      (PositionsTotal() > 0 || OrdersTotal() > 0 || g_fullClosePending) &&
       (g_lastProtectionAttempt == 0 || now - g_lastProtectionAttempt >= 2))
    {
       g_lastProtectionAttempt = now;
