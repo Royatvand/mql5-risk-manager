@@ -454,8 +454,12 @@ double LiveRuleModeSignature()
 
 double LiveDailyReferenceSignature()
 {
-   string raw = DoubleToString(InpLiveDailyReferenceEquity, 8) + "|" +
-                DoubleToString(InpLiveDailyReferenceBalance, 8) + "|" +
+   // Only the active rule basis counts. Editing the unused input must not
+   // make an old, still-unchanged daily reference look freshly confirmed.
+   string activeReference = s_higher
+      ? DoubleToString(InpLiveDailyReferenceEquity, 8)
+      : DoubleToString(InpLiveDailyReferenceBalance, 8);
+   string raw = activeReference + "|" +
                 IntegerToString((long)InpLiveDailyReferenceDate);
    ulong hash = 0;
    for(int i = 0; i < StringLen(raw); i++)
