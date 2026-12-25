@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.10 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.20 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.10"
+#property version   "1.20"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -1113,7 +1113,7 @@ int TabItems(int tab, int &it[])
 {
    // 0..9 = ردیف عددی، 100+b = کلید روشن/خاموش
    int n = 0;
-   if(tab == 0){ int a[] = {0,15,1,2,3,4,5,6,100,101}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
+   if(tab == 0){ int a[] = {0,15,1,2,3,4,5,6}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 1){ int a[] = {8,9,7}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 2){ int a[] = {102,103,104}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
    else if(tab == 3){ int a[] = {106,107}; n = ArraySize(a); for(int i = 0; i < n; i++) it[i] = a[i]; }
@@ -1196,6 +1196,8 @@ void DrawSettings()
       }
       y += rowH;
    }
+   if(g_tab == 0)
+      Lbl("n1", "نوع Max Drawdown و مبنای Daily Loss از ورودی‌های اکسپرت تعیین می‌شود؛ وسط چالش تغییرشان نده.", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    if(g_tab == 1)
    {
       Lbl("n1", "ریسک هر معامله = زیان تا حد ضرر، از قیمت ورود", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
@@ -1258,6 +1260,8 @@ void DrawStatus()
    string st, sh; color sc; GetStatus(st, sc, sh);
    double pl = c_eq - s_account, plPct = s_account > 0 ? pl / s_account * 100.0 : 0;
    color plc = pl >= 0 ? cUp : cDown;
+   string plText = g_liveReady ? ((pl>=0?"+":"")+Money(pl,2)+" "+c_cur) : "—";
+   string pctText = g_liveReady ? ((pl>=0?"+":"")+DoubleToString(plPct,2)+"%") : "—";
 
    // خلاصه چالش: وضعیت و سود/زیان در یک نوار کوتاه
    Rect("hero",12,80,PW-24,42,COL_CARD,COL_CBORD);
@@ -1265,8 +1269,8 @@ void DrawStatus()
    Lbl("h_l1","وضعیت",PW-27,86,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
    Lbl("h_v1",sh,PW-27,101,sc,9,ANCHOR_RIGHT_UPPER,true);
    Lbl("h_l2","سود/زیان",24,86,COL_MUTED,8,ANCHOR_LEFT_UPPER);
-   Lbl("h_v2",(pl>=0?"+":"")+Money(pl,2)+" "+c_cur,24,99,plc,11,ANCHOR_LEFT_UPPER,true);
-   Lbl("h_p2",(pl>=0?"+":"")+DoubleToString(plPct,2)+"%",125,99,COL_MUTED,8,ANCHOR_LEFT_UPPER);
+   Lbl("h_v2",plText,24,99,plc,11,ANCHOR_LEFT_UPPER,true);
+   Lbl("h_p2",pctText,125,99,COL_MUTED,8,ANCHOR_LEFT_UPPER);
 
    // Do not display provisional challenge metrics as if the imported baseline were verified.
    if(!g_liveReady)
@@ -2402,6 +2406,18 @@ int OnInit()
          SGVSet("peak", g_peak);
       }
 
+      datetime currentDayKey = DayStart(TimeCurrent());
+      bool hasDayRefVerified = GlobalVariableCheck(PS + "dayRefVerified");
+      if(!hasDayRefVerified && s_higher && g_dayKey == currentDayKey &&
+         (datetime)SGVGet("dayEqKey", 0) == currentDayKey &&
+         SGVGet("dayEq", 0) > 0)
+      {
+         // Migration from early Live builds: trust a saved high-watermark
+         // only when it belongs to this exact server day.
+         g_dayRefVerified = true;
+         SGVSet("dayRefVerified", 1);
+      }
+
       double dailyRefSignature = LiveDailyReferenceSignature();
       bool hasDailyRefSignature = GlobalVariableCheck(PS + "dailyRefSig");
       bool dailyRefChanged = !hasDailyRefSignature ||
@@ -2424,15 +2440,12 @@ int OnInit()
 
       bool hasImportedStart = (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
                                InpLiveStartDate <= TimeCurrent());
-      bool dailyRefValid = (InpLiveDailyReferenceEquity > 0 &&
-                            InpLiveDailyReferenceDate > 0 &&
-                            DayStart(InpLiveDailyReferenceDate) == DayStart(TimeCurrent()));
       bool historyAvailable = false;
       bool hasHistory = HasPriorTradingHistory(historyAvailable);
       bool setupReady = g_manualFreshStart ||
                         (!hasImportedStart ? (historyAvailable && !hasHistory)
                          : ((!s_trailing || InpLivePeakEquity > 0) &&
-                            (!s_higher || (dailyRefValid && g_dayRefVerified &&
+                            (!s_higher || (g_dayRefVerified &&
                                             g_dayKey == DayStart(TimeCurrent())))));
       if(setupReady && !g_liveReady)
       {
