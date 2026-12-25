@@ -408,9 +408,12 @@ void LoadState()
    // Never silently replace a missing challenge baseline with today's balance.
    bool hasStartBalance = GlobalVariableCheck(PS+"startBalance");
    if(hasStartBalance)
+   {
       g_startBalance = SGVGet("startBalance", 0);
-   else if(InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
-           InpLiveStartDate <= TimeCurrent())
+      hasStartBalance = (g_startBalance > 0);
+   }
+   if(!hasStartBalance && InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
+      InpLiveStartDate <= TimeCurrent())
    {
       // Recover only from explicit user-supplied historical challenge inputs.
       g_startBalance = InpLiveStartBalance;
@@ -419,7 +422,7 @@ void LoadState()
       SGVSet("start", (double)g_start);
       hasStartBalance = true;
    }
-   else
+   else if(!hasStartBalance)
       g_startBalance = 0;
    s_account = g_startBalance;
    g_dayKey  = (datetime)SGVGet("dayKey", 0);
