@@ -555,6 +555,48 @@ void CalcRisk()
    }
 }
 
+// Pending orders are included in pre-trade risk checks so several pending
+// entries cannot collectively exceed the configured limits.
+void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
+{
+   totalRisk = 0;
+   pnlAtSL = 0;
+   noSL = 0;
+
+   for(int i = 0; i < OrdersTotal(); i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0) continue;
+
+      ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      bool buy = (type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP ||
+                  type == ORDER_TYPE_BUY_STOP_LIMIT);
+      bool sell = (type == ORDER_TYPE_SELL_LIMIT || type == ORDER_TYPE_SELL_STOP ||
+                   type == ORDER_TYPE_SELL_STOP_LIMIT);
+      if(!buy && !sell) continue;
+
+      double sl = OrderGetDouble(ORDER_SL);
+      double volume = OrderGetDouble(ORDER_VOLUME_CURRENT);
+      double entry = OrderGetDouble(ORDER_PRICE_OPEN);
+      if(sl <= 0 || volume <= 0 || entry <= 0)
+      {
+         noSL++;
+         continue;
+      }
+
+      double pnl = 0;
+      ENUM_ORDER_TYPE calcType = buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(!OrderCalcProfit(calcType, OrderGetString(ORDER_SYMBOL), volume, entry, sl, pnl))
+      {
+         noSL++;
+         continue;
+      }
+
+      pnlAtSL += pnl;
+      if(pnl < 0) totalRisk += -pnl;
+   }
+}
+
 void EnforceRisk()
 {
    if(!s_auto) return;
@@ -942,17 +984,17 @@ void DrawStatus()
    double dRatio=dEn && c_dailyLimit>0 ? c_dailyLoss/c_dailyLimit : 0;
    double tRatio=tEn ? c_ddRatio : 0;
    CompactStatusCard("cd",12,130,cw,62,"Daily Drawdown",
-      dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2) : "بدون محدودیت",
+      dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2)+" "+c_cur : "بدون محدودیت",
       dEn ? DoubleToString(dRatio*100,0)+"%" : "OFF",
       dRatio,dEn?RatioColor(dRatio):COL_MUTED,dEn);
    CompactStatusCard("ct",xR,130,cw,62,"Max Drawdown"+string(s_trailing?" (Trailing)":" (Fixed)"),
-      tEn ? Money(c_ddUsed,2)+" / "+Money(c_ddLimit,2) : "بدون محدودیت",
+      tEn ? Money(c_ddUsed,2)+" / "+Money(c_ddLimit,2)+" "+c_cur : "بدون محدودیت",
       tEn ? DoubleToString(c_ddRatio*100,0)+"%" : "OFF",
       tRatio,tEn?RatioColor(tRatio):COL_MUTED,tEn);
 
    double pr=c_target>0?MathMax(0.0,c_pRatio):0;
    CompactStatusCard("cp",12,200,cw,62,"Target",
-      c_target>0?Money(MathMax(0.0,c_profit),2)+" / "+Money(c_target,2):Money(c_profit,2),
+      c_target>0?Money(MathMax(0.0,c_profit),2)+" / "+Money(c_target,2)+" "+c_cur:Money(c_profit,2)+" "+c_cur,
       c_target>0?DoubleToString(pr*100,0)+"%":"بدون تارگت",
       pr,cTgt,c_target>0);
 
@@ -961,7 +1003,7 @@ void DrawStatus()
    else if(s_floatEnabled && dEn && c_dailyLeft>0) rRatio=c_totalRisk/c_dailyLeft;
    else if(s_floatEnabled && dEn) rRatio=1;
    string rtxt=!s_floatEnabled?"غیرفعال":
-      (Money(c_totalRisk,2)+(riskLimit>0?" / "+Money(riskLimit,2):
+      (Money(c_totalRisk,2)+" "+c_cur+(riskLimit>0?" / "+Money(riskLimit,2)+" "+c_cur:
       " ("+DoubleToString(c_totalRisk/MathMax(s_account,1.0)*100.0,2)+"%)"));
    if(s_floatEnabled && c_noSL>0) rtxt+=" | بدون SL: "+IntegerToString(c_noSL);
    CompactStatusCard("cr",xR,200,cw,62,"ریسک شناور",rtxt,
@@ -975,7 +1017,7 @@ void DrawStatus()
    Tile("d1",12+3*(tw+4),272,tw,40,"روز معاملاتی",IntegerToString(c_tdays)+"/"+IntegerToString((int)s_mindays),c_tdays>=(int)s_mindays?cUp:COL_TXT);
    Tile("d2",12+2*(tw+4),272,tw,40,"روز سپری‌شده",IntegerToString(c_elapsed),(s_maxdays>0&&c_elapsed>=(int)s_maxdays-3)?cWarn:COL_TXT);
    Tile("d3",12+(tw+4),272,tw,40,"ریست روز",HMS((long)(g_dayKey+86400-TimeCurrent())),COL_MUTED);
-   Tile("d4",12,272,tw,40,"مانده امروز",dEn?"$"+Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
+   Tile("d4",12,272,tw,40,"مانده امروز",dEn?c_cur+" "+Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
    Btn("btn_reset","شروع چالش جدید",12,320,PW-24,28,COL_BTN2,"",COL_TXT);
    g_yoff=0; ChartRedraw();
 }
@@ -1044,16 +1086,24 @@ string RuleCheck(double risk)
 {
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
    if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
-   if(((s_floatEnabled && s_mfloat > 0) || s_mtrade > 0) && c_noSL > 0) return "ابتدا برای تمام معاملات باز حد ضرر تعیین کن؛ ریسک معاملات بدون SL نامحدود است";
-   if(s_floatEnabled && s_mfloat > 0 && c_totalRisk + risk > s_account * s_mfloat / 100.0 + 0.01) return "ریسک شناور از حد مجاز می‌گذرد";
+
+   double pendingRisk = 0, pendingPnlAtSL = 0;
+   int pendingNoSL = 0;
+   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
+
+   if(((s_floatEnabled && s_mfloat > 0) || s_mtrade > 0) && (c_noSL + pendingNoSL) > 0)
+      return "برای تمام معاملات و سفارش‌های معلق حد ضرر تعیین کن؛ ریسک بدون SL قابل محاسبه نیست";
+   if(s_floatEnabled && s_mfloat > 0 &&
+      c_totalRisk + pendingRisk + risk > s_account * s_mfloat / 100.0 + 0.01)
+      return "مجموع ریسک معاملات و سفارش‌های معلق از حد مجاز می‌گذرد";
    if(s_daily > 0)
    {
-      double worst = g_dayRef - (c_bal + c_slPnl - risk);
+      double worst = g_dayRef - (c_bal + c_slPnl + pendingPnlAtSL - risk);
       if(worst >= c_dailyLimit) return "با خوردن SL حد روزانه نقض می‌شود";
    }
    if(s_max > 0)
    {
-      double worstEq = c_bal + c_slPnl - risk;
+      double worstEq = c_bal + c_slPnl + pendingPnlAtSL - risk;
       if(worstEq <= c_floor) return "با خوردن SL حد افت کل نقض می‌شود";
    }
    return "";
@@ -1237,7 +1287,7 @@ void PlanLayout()
          ObjectSetInteger(0, xid, OBJPROP_COLOR, lc);
          ObjectSetInteger(0, xid, OBJPROP_TIME, 0, g_pl_t1 + PeriodSeconds());
          ObjectSetDouble(0, xid, OBJPROP_PRICE, 0, pr);
-         ObjectSetString(0, xid, OBJPROP_TEXT, StringFormat("TP%d  %dR  +%.2f $", k, k, g_pl_risk * k));
+         ObjectSetString(0, xid, OBJPROP_TEXT, StringFormat("TP%d  %dR  +%.2f %s", k, k, g_pl_risk * k, c_cur));
       }
    }
 
@@ -1272,11 +1322,11 @@ void PlanLayout()
       if(g_pl_dir > 0) side = (g_pl_entry < ref) ? "Buy Limit" : "Buy Stop";
       else             side = (g_pl_entry > ref) ? "Sell Limit" : "Sell Stop";
    }
-   string tTP = StringFormat("TP %s | +%.2f $ | +%.2f %% | %.0f pts | %.2fR",
-                             DoubleToString(g_pl_tp, _Digits), g_pl_profit, g_pl_profit / bse * 100.0, g_pl_ptsTP, g_pl_rr);
-   string tSL = StringFormat("SL %s | -%.2f $ | -%.2f %% | %.0f pts | -1R",
-                             DoubleToString(g_pl_sl, _Digits), g_pl_risk, g_pl_risk / bse * 100.0, g_pl_ptsSL);
-   string tEN = StringFormat("%s %s | Risk %.2f $ (%.2f %%)", side, DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, g_pl_risk / bse * 100.0);
+   string tTP = StringFormat("TP %s | +%.2f %s | +%.2f %% | %.0f pts | %.2fR",
+                             DoubleToString(g_pl_tp, _Digits), g_pl_profit, c_cur, g_pl_profit / bse * 100.0, g_pl_ptsTP, g_pl_rr);
+   string tSL = StringFormat("SL %s | -%.2f %s | -%.2f %% | %.0f pts | -1R",
+                             DoubleToString(g_pl_sl, _Digits), g_pl_risk, c_cur, g_pl_risk / bse * 100.0, g_pl_ptsSL);
+   string tEN = StringFormat("%s %s | Risk %.2f %s (%.2f %%)", side, DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, c_cur, g_pl_risk / bse * 100.0);
    string vio = g_pl_bad != "" ? g_pl_bad : g_pl_rule;
    if(vio != "") tEN += "  |  " + vio;
 
@@ -1470,7 +1520,8 @@ void PlaceOrder()
    PlanCalc();
    if(g_pl_bad != ""){ Msg(g_pl_bad); return; }
    if(g_pl_rule != ""){ Msg("رد شد: " + g_pl_rule); return; }
-   SetFillingFor(_Symbol);
+   if(!g_pl_pend) SetFillingFor(_Symbol);
+   else trade.SetTypeFilling(ORDER_FILLING_RETURN);
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(30);
    double sl = g_pl_sl, tp = g_pl_tp, lots = g_pl_lots, e = g_pl_entry;
@@ -1482,18 +1533,25 @@ void PlaceOrder()
    }
    else
    {
+      long expModes = SymbolInfoInteger(_Symbol, SYMBOL_EXPIRATION_MODE);
+      ENUM_ORDER_TYPE_TIME pendingTime = ORDER_TIME_GTC;
+      if((expModes & SYMBOL_EXPIRATION_GTC) == 0)
+      {
+         if((expModes & SYMBOL_EXPIRATION_DAY) != 0) pendingTime = ORDER_TIME_DAY;
+         else { Msg("این نماد از اعتبار سفارش معلق پشتیبانی نمی‌کند"); return; }
+      }
       double minD = MinStopDist(_Symbol);
       if(g_pl_dir > 0)
       {
          if(MathAbs(e - ask) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
-         ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG")
-                        : trade.BuyStop(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG");
+         ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG")
+                        : trade.BuyStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG");
       }
       else
       {
          if(MathAbs(e - bid) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
-         ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG")
-                        : trade.SellStop(lots, e, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "PFG");
+         ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG")
+                        : trade.SellStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG");
       }
    }
    uint rc = trade.ResultRetcode();
@@ -1780,7 +1838,7 @@ void DrawTrade()
    color pc = sumP >= 0 ? cUp : cDown;
    Lbl("tpr_l", "Total Profit", 14, y + 6, COL_TXT, 9, ANCHOR_LEFT_UPPER, true);
    Rect("tpr_b", 96, y + 3, W - 108, 20, g_light ? Tint(pc) : C'19,26,40', g_light ? pc : C'30,40,53');
-   Lbl("tpr_v", StringFormat("%s%.2f $  (%s%.2f %%)", sumP >= 0 ? "+" : "", sumP, sumP >= 0 ? "+" : "", sumP / bal * 100.0),
+   Lbl("tpr_v", StringFormat("%s%.2f %s  (%s%.2f %%)", sumP >= 0 ? "+" : "", sumP, c_cur, sumP >= 0 ? "+" : "", sumP / bal * 100.0),
        96 + (W - 108) / 2, y + 13, pc, 8, ANCHOR_CENTER, true);
    y = ys2 + secH + 4;
    if(g_msg != "") Lbl("trmsg", g_msg, W - 10, y, cWarn, 8, ANCHOR_RIGHT_UPPER, true);
