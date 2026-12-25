@@ -1163,6 +1163,13 @@ void GetStatus(string &st, color &sc, string &sh)
       sc = cDown;
       return;
    }
+   if(g_fullClosePending)
+   {
+      st = "بستن کامل حساب هنوز تأیید نشده؛ پوزیشن‌ها و سفارش‌های باز را بررسی کن.";
+      sh = "Protection Failed";
+      sc = cDown;
+      return;
+   }
    switch(g_blocked)
    {
       case 1:  st = "نقض زیان روزانه - معامله مسدود"; sh = "نقض روزانه";    sc = cDown; return;
@@ -2494,6 +2501,13 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       SaveState();
    }
    if(c_eq > g_peak){ g_peak = c_eq; SGVSet("peak", g_peak); }
+
+   if(g_fullClosePending && PositionsTotal() == 0 && OrdersTotal() == 0)
+   {
+      g_fullClosePending = false;
+      g_protectionIssue = "";
+      SaveState();
+   }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
 
