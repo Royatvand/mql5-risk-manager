@@ -661,6 +661,7 @@ void InitializeLiveChallenge()
    // challenge are not reapplied after a confirmed fresh start.
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
+   GlobalVariablesFlush();
 }
 
 void RefreshLiveReadiness()
@@ -721,6 +722,7 @@ void ResetChallenge()
    SGVSet("trailModeSig", LiveTrailingModeSignature());
    SGVSet("dailyRefSig", LiveDailyReferenceSignature());
    SaveState();
+   GlobalVariablesFlush();
 }
 
 //--- موقعیت، مینیمایز و اندازه پنل
@@ -856,11 +858,14 @@ void SetProtectionFailure(string action)
    {
       g_protectionFailurePending = true;
       SaveState();
+      GlobalVariablesFlush();
    }
 }
 
 bool CloseEverything()
 {
+   bool previousPending = g_fullClosePending;
+   bool previousFailure = g_protectionFailurePending;
    bool allOk = true;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -903,6 +908,8 @@ bool CloseEverything()
       g_protectionFailurePending = false;
    }
    SaveState();
+   if(previousPending != g_fullClosePending || previousFailure != g_protectionFailurePending)
+      GlobalVariablesFlush();
    return allOk;
 }
 
@@ -2751,7 +2758,9 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    {
       g_fullClosePending = false;
       g_protectionIssue = "";
+      g_protectionFailurePending = false;
       SaveState();
+      GlobalVariablesFlush();
    }
 
    bool dEn = s_daily > 0, tEn = s_max > 0;
@@ -2810,23 +2819,25 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       {
          g_blocked = 2;
          SaveState();
+         GlobalVariablesFlush();
       }
       else if(dEn && c_dailyLeft <= 0 &&
               (g_blocked == 0 || g_blocked == 3))
       {
          g_blocked = 1;
          SaveState();
+         GlobalVariablesFlush();
       }
    }
    if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target &&
       c_tdays >= (int)s_mindays && PositionsTotal() == 0 && OrdersTotal() == 0)
    {
-      g_blocked = 3; SaveState();
+      g_blocked = 3; SaveState(); GlobalVariablesFlush();
 
    }
    if(g_liveReady && g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
    {
-      g_blocked = 4; SaveState();
+      g_blocked = 4; SaveState(); GlobalVariablesFlush();
 
    }
 
