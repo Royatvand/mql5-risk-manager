@@ -578,6 +578,11 @@ void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
       double sl = OrderGetDouble(ORDER_SL);
       double volume = OrderGetDouble(ORDER_VOLUME_CURRENT);
       double entry = OrderGetDouble(ORDER_PRICE_OPEN);
+      if(type == ORDER_TYPE_BUY_STOP_LIMIT || type == ORDER_TYPE_SELL_STOP_LIMIT)
+      {
+         double stopLimitPrice = OrderGetDouble(ORDER_PRICE_STOPLIMIT);
+         if(stopLimitPrice > 0) entry = stopLimitPrice;
+      }
       if(sl <= 0 || volume <= 0 || entry <= 0)
       {
          noSL++;
@@ -1590,9 +1595,19 @@ bool ClosePct(ulong ticket, double pct)
    if(st <= 0) st = 0.01;
    int digits = 0;
    for(; digits <= 8; digits++) if(MathAbs(st - NormalizeDouble(st, digits)) <= 1e-10) break;
+   SetFillingFor(sym);
+   if(pct >= 99.999)
+   {
+      bool fullSent = trade.PositionClose(ticket);
+      uint fullCode = trade.ResultRetcode();
+      if(fullSent && (fullCode == TRADE_RETCODE_DONE || fullCode == TRADE_RETCODE_DONE_PARTIAL))
+         return true;
+      Msg("خطا: " + trade.ResultRetcodeDescription());
+      return false;
+   }
+
    double cv = NormalizeDouble(MathFloor(vol * pct / 100.0 / st + 1e-9) * st, MathMin(digits, 8));
    if(cv < mn - 1e-12 || vol - cv < mn - 1e-12){ Msg("حجم برای بستن بخشی کافی نیست"); return false; }
-   SetFillingFor(sym);
    bool hedging = (AccountInfoInteger(ACCOUNT_MARGIN_MODE) == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING);
    bool sent = false;
    if(hedging) sent = trade.PositionClosePartial(ticket, cv);
@@ -1635,7 +1650,12 @@ bool MoveToBE(ulong ticket)
    return false;
 }
 
-void ActPartial(){ if(!SelPos()) return; if(ClosePct(g_sel, s_part)) Msg("بخشی از معامله بسته شد"); }
+void ActPartial()
+{
+   if(!SelPos()) return;
+   if(ClosePct(g_sel, s_part))
+      Msg(s_part >= 99.999 ? "کل معامله بسته شد" : "بخشی از معامله بسته شد");
+}
 void ActBE(){ if(!SelPos()) return; if(MoveToBE(g_sel)) Msg("SL به نقطه ورود رفت"); }
 void ActRF()
 {
