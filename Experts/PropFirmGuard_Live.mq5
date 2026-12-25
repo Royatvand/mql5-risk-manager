@@ -11,9 +11,10 @@
 CTrade trade;
 
 //--- تنظیمات چالش Live
-// برای شروع چالش جدید، این سه مقدار را صفر بگذارید.
+// برای شروع چالش تازه، هر سه مقدار را صفر بگذارید.
 // برای اتصال به چالش در حال اجرا، بالانس اولیه و تاریخ شروع را وارد کنید.
-// اگر Trailing فعال است، بالاترین Equity ثبت‌شده از ابتدای چالش را نیز وارد کنید.
+// اگر Trailing فعال است، بالاترین Equity ثبت‌شده را نیز وارد کنید.
+// پس از Import، مقادیر بالانس و تاریخ را بدون تغییر نگه دارید تا مبنا ناخواسته عوض نشود.
 input double   InpLiveStartBalance = 0.0; // 0 = بالانس فعلی برای چالش تازه
 input datetime InpLiveStartDate    = 0;   // زمان سرور بروکر؛ 0 = همین لحظه برای چالش تازه
 input double   InpLivePeakEquity   = 0.0; // سقف Equity قبلی؛ برای چالش موجود با Trailing الزامی
@@ -399,13 +400,28 @@ void LoadState()
 // while normal restarts keep the persisted peak, block status and daily state.
 double LiveBaselineSignature()
 {
+   // Peak input is excluded: raising the historical watermark must not reset
+   // the challenge start date or clear an existing violation state.
    string raw = DoubleToString(InpLiveStartBalance, 8) + "|" +
-                IntegerToString((long)InpLiveStartDate) + "|" +
-                DoubleToString(InpLivePeakEquity, 8);
+                IntegerToString((long)InpLiveStartDate);
    ulong hash = 0;
    for(int i = 0; i < StringLen(raw); i++)
       hash = (hash * 131 + (ulong)StringGetCharacter(raw, i)) % 2147483647;
    return (double)hash;
+}
+
+bool HasPriorTradingHistory()
+{
+   datetime now = TimeCurrent();
+   if(!HistorySelect(now - 365 * 86400, now)) return false;
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+   {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0) continue;
+      long type = HistoryDealGetInteger(deal, DEAL_TYPE);
+      if(type == DEAL_TYPE_BUY || type == DEAL_TYPE_SELL) return true;
+   }
+   return false;
 }
 
 void InitializeLiveChallenge()
@@ -421,6 +437,11 @@ void InitializeLiveChallenge()
       g_start = now;
       g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
       g_liveReady = (g_startBalance > 0);
+      if(g_liveReady && HasPriorTradingHistory())
+      {
+         g_liveReady = false;
+         g_liveReason = "این حساب سابقه معامله دارد؛ بالانس و تاریخ شروع چالش را وارد کن یا چالش جدید را صریحاً شروع کن.";
+      }
    }
    else
    {
@@ -439,14 +460,14 @@ void InitializeLiveChallenge()
    g_blocked = 0;
    g_warnDaily = g_warnTotal = g_warnRisk = false;
 
-   if(!g_liveReady)
+   if(!g_liveReady && g_liveReason == "")
    {
       if(!balanceValid || !dateValid)
          g_liveReason = "برای چالش قبلی، بالانس اولیه و تاریخ شروع معتبر لازم است.";
       else
          g_liveReason = "برای Trailing، بالاترین Equity قبلی را در ورودی Live وارد کن.";
    }
-   else g_liveReason = "";
+   else if(g_liveReady) g_liveReason = "";
 
    SGVSet("baselineSig", LiveBaselineSignature());
    SaveState();
@@ -2266,6 +2287,31 @@ int OnInit()
    {
       LoadState();
       if(!hasSignature) SGVSet("baselineSig", baselineSignature);
+
+      // A corrected historical peak can raise the stored watermark without
+      // resetting the challenge or removing an existing block.
+      if(InpLivePeakEquity > g_peak)
+      {
+         g_peak = InpLivePeakEquity;
+         SGVSet("peak", g_peak);
+      }
+
+      bool hasImportedStart = (InpLiveStartBalance > 0 && InpLiveStartDate > 0 &&
+                               InpLiveStartDate <= TimeCurrent());
+      bool setupReady = !hasImportedStart ? !HasPriorTradingHistory()
+                        : (!s_trailing || InpLivePeakEquity > 0);
+      if(setupReady && !g_liveReady)
+      {
+         g_liveReady = true;
+         g_liveReason = "";
+         SaveState();
+      }
+      else if(!setupReady && g_liveReady)
+      {
+         g_liveReady = false;
+         g_liveReason = "اطلاعات شروع یا سقف Equity چالش کامل نیست؛ ورودی‌های Live را بررسی کن.";
+         SaveState();
+      }
    }
    // Keep persisted day key so daily-unblock logic survives terminal restarts.
    g_recovering = true;
