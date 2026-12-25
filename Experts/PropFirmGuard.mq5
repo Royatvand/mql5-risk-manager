@@ -721,7 +721,7 @@ void DrawFrame(int H, string title)
    ObjectSetString(0, P + "dotbg", OBJPROP_TOOLTIP, st);
    Lbl("dot", "l", dx + 11, 18, sc, 10, ANCHOR_CENTER);
    ObjectSetString(0, P + "dot", OBJPROP_FONT, "Wingdings");   // حرف l در Wingdings یک دایره است
-   Lbl("sub", (PW < 300 ? "" : "Balance " + Money(c_bal, 2) + "   ") + "Equity " + Money(c_eq, 2), 14, 25, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
+   Lbl("sub", (PW < 300 ? "" : "Balance " + Money(c_bal, 2)), 14, 25, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
    //--- دکمه‌های سمت راست: اندازه، مینیمایز، بستن
    Btn("btn_scale", "Aa", PW - 94, 8, 26, 22, COL_HDR, "Panel size", COL_MUTED);
    Btn("btn_min",   g_min ? "+" : "—", PW - 64, 8, 26, 22, COL_HDR, g_min ? "Expand" : "Minimize", COL_MUTED);
