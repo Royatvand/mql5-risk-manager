@@ -305,6 +305,15 @@ string AccountScope()
    return readable + "_" + IntegerToString((long)hash);
 }
 
+bool CanSendLiveRequests()
+{
+   return (TerminalInfoInteger(TERMINAL_CONNECTED) &&
+           TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) &&
+           MQLInfoInteger(MQL_TRADE_ALLOWED) &&
+           AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) &&
+           AccountInfoInteger(ACCOUNT_TRADE_EXPERT));
+}
+
 double NumGet(int i)
 {
    switch(i){ case 0: return s_account; case 1: return s_daily; case 2: return s_max; case 3: return s_target;
@@ -1125,11 +1134,9 @@ void GetStatus(string &st, color &sc, string &sh)
       sc = cWarn;
       return;
    }
-   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
-      !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) ||
-      !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
+   if(!CanSendLiveRequests())
    {
-      st = "مجوز معامله برای ترمینال یا اکسپرت فعال نیست؛ فقط پایش انجام می‌شود";
+      st = "مجوز معامله برای ترمینال، اکسپرت یا حساب فعال نیست؛ فقط پایش انجام می‌شود";
       sh = "Monitor Only";
       sc = cWarn;
       return;
@@ -1488,7 +1495,7 @@ void SetFillingFor(string sym)
 string RuleCheck(double risk)
 {
    if(!g_liveReady) return "ابتدا اطلاعات شروع چالش Live را تکمیل و اکسپرت را دوباره راه‌اندازی کن.";
-   if(!TerminalInfoInteger(TERMINAL_CONNECTED)) return "اتصال سرور برقرار نیست؛ سفارش ارسال نمی‌شود.";
+   if(!CanSendLiveRequests()) return "اتصال یا مجوز ارسال سفارش برقرار نیست.";
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
    if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
 
@@ -1915,12 +1922,9 @@ void PlaceOrder()
 {
    if(!g_pl_on) return;
    if(!g_liveReady){ Msg("اطلاعات شروع چالش Live کامل نیست."); return; }
-   if(!TerminalInfoInteger(TERMINAL_CONNECTED)){ Msg("اتصال سرور برقرار نیست."); return; }
-   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
-      !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) ||
-      !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
+   if(!CanSendLiveRequests())
    {
-      Msg("مجوز معامله برای اکسپرت فعال نیست.");
+      Msg("اتصال یا مجوز ارسال سفارش برقرار نیست.");
       return;
    }
 
@@ -2463,19 +2467,16 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 
    //--- مسدودی
    if(g_liveReady && s_auto && (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 || (g_blocked == 3 && s_stop)))
-      if(TerminalInfoInteger(TERMINAL_CONNECTED) &&
-         TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) &&
-         AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) &&
-         AccountInfoInteger(ACCOUNT_TRADE_EXPERT) &&
+      if(CanSendLiveRequests() &&
          (PositionsTotal() > 0 || OrdersTotal() > 0)) CloseEverything();
 
    //--- ریسک شناور
-   if(g_liveReady && g_blocked == 0) EnforceRisk();
+   if(g_liveReady && g_blocked == 0 && CanSendLiveRequests()) EnforceRisk();
    CalcRisk();
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
    if(g_msg != "" && TimeLocal() - g_msgT > 12) g_msg = "";
-   if(g_liveReady) TrailTick();
+   if(g_liveReady && CanSendLiveRequests()) TrailTick();
    PlanTick();
 
    if(drawPanel && !g_drag && g_pl_drag == 0)
