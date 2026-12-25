@@ -779,6 +779,13 @@ bool CloseEverything()
          }
       }
    }
+   // A partial close or an order that activates during the loop can leave
+   // exposure behind even when individual requests returned success.
+   if(PositionsTotal() > 0 || OrdersTotal() > 0)
+   {
+      g_protectionIssue = "بستن کامل حساب کامل نشد؛ هنوز پوزیشن یا سفارش معلق باز است.";
+      allOk = false;
+   }
    g_fullClosePending = !allOk;
    SaveState();
    if(allOk) g_protectionIssue = "";
