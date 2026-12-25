@@ -840,20 +840,14 @@ void EnforceRisk()
          if(PositionGetDouble(POSITION_SL) <= 0)
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
-            bool closed = trade.PositionClose(t);
-            uint closeCode = trade.ResultRetcode();
-            if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
-               Alert("PropFirmGuard: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
+            trade.PositionClose(t);
             continue;
          }
          double pnl; double r = PosRisk(pnl);
          if(r > lim + 0.01)
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
-            bool closed = trade.PositionClose(t);
-            uint closeCode = trade.ResultRetcode();
-            if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
-               Alert("PropFirmGuard: ریسک این معامله از حد مجاز هر معامله بیشتر بود و بسته شد.");
+            trade.PositionClose(t);
          }
       }
    }
@@ -876,10 +870,7 @@ void EnforceRisk()
          }
          if(best == 0) break;
          if(PositionSelectByTicket(best)) SetFillingFor(PositionGetString(POSITION_SYMBOL));
-         bool closed = trade.PositionClose(best);
-         uint closeCode = trade.ResultRetcode();
-         if(s_alerts && closed && (closeCode == TRADE_RETCODE_DONE || closeCode == TRADE_RETCODE_DONE_PARTIAL))
-            Alert("PropFirmGuard: ریسک شناور از حد مجاز بیشتر شد، جدیدترین معامله بسته شد.");
+         trade.PositionClose(best);
          CalcRisk();
       }
    }
@@ -2231,24 +2222,24 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       {
          g_blocked = 2; SaveState();
          if(s_auto) CloseEverything();
-         if(s_alerts) Alert("PropFirmGuard: حد افت کل نقض شد! چالش شکست خورد.");
+
       }
       else if(dEn && c_dailyLeft <= 0 && g_blocked == 0)
       {
          g_blocked = 1; SaveState();
          if(s_auto) CloseEverything();
-         if(s_alerts) Alert("PropFirmGuard: حد زیان روزانه نقض شد!");
+
       }
    }
    if(g_liveReady && g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
    {
       g_blocked = 3; SaveState();
-      if(s_alerts) Alert("PropFirmGuard: تبریک! تارگت سود و حداقل روز معاملاتی کامل شد.");
+
    }
    if(g_liveReady && g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
    {
       g_blocked = 4; SaveState();
-      if(s_alerts) Alert("PropFirmGuard: مهلت چالش تمام شد.");
+
    }
 
    //--- مسدودی
@@ -2258,18 +2249,6 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    //--- ریسک شناور
    if(g_liveReady && g_blocked == 0) EnforceRisk();
    CalcRisk();
-
-   //--- هشدارها
-   if(s_alerts && g_blocked == 0)
-   {
-      if(!g_warnDaily && dEn && c_dailyLoss / c_dailyLimit >= s_warn / 100.0)
-      { g_warnDaily = true; Alert("PropFirmGuard: به ", DoubleToString(s_warn, 0), "% حد زیان روزانه رسیدی!"); }
-      if(!g_warnTotal && tEn && c_ddRatio >= s_warn / 100.0)
-      { g_warnTotal = true; Alert("PropFirmGuard: به ", DoubleToString(s_warn, 0), "% حد افت کل رسیدی!"); }
-      if(s_floatEnabled && !g_warnRisk && dEn && PositionsTotal() > 0 && c_dailyLeft > 0 && c_totalRisk >= c_dailyLeft)
-      { g_warnRisk = true; Alert("PropFirmGuard: ریسک شناور از زیان روزانه باقی‌مانده بیشتر است!"); }
-      if(PositionsTotal() == 0) g_warnRisk = false;
-   }
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
    if(g_msg != "" && TimeLocal() - g_msgT > 12) g_msg = "";
