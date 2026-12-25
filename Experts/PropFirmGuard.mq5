@@ -1202,12 +1202,14 @@ void PlanLayout()
    ObjectSetInteger(0, PL + "hs", OBJPROP_COLOR, dn);
    ObjectSetInteger(0, PL + "he", OBJPROP_COLOR, Mix(bg, fg, 0.65));
 
-   //--- سطوح پاداش تا 5R (نمایش سطح مقصد نیز مجاز است)
+   //--- سطوح پاداش پویا: از 1R تا آخرین سطح کامل قبل از تارگت کاربر
    double dist = MathAbs(g_pl_entry - g_pl_sl);
-   for(int k = 1; k <= 5; k++)
+   int maxLevels = (int)MathFloor(g_pl_rr + 0.000001);
+   if(maxLevels < 0) maxLevels = 0;
+   for(int k = 1; k <= maxLevels; k++)
    {
       string lid = PL + "l" + IntegerToString(k), xid = PL + "x" + IntegerToString(k);
-      if(g_pl_rr + 0.05 >= k && dist > 0 && g_pl_lots > 0)
+      if(dist > 0 && g_pl_lots > 0)
       {
          double pr = NormalizeDouble(g_pl_dir > 0 ? g_pl_entry + k * dist : g_pl_entry - k * dist, _Digits);
          if(ObjectFind(0, lid) < 0)
@@ -1217,6 +1219,9 @@ void PlanLayout()
             ObjectSetInteger(0, lid, OBJPROP_RAY_RIGHT, false);
             ObjectSetInteger(0, lid, OBJPROP_STYLE, STYLE_DASH);
             ObjectSetInteger(0, lid, OBJPROP_WIDTH, 1);
+         }
+         if(ObjectFind(0, xid) < 0)
+         {
             ObjectCreate(0, xid, OBJ_TEXT, 0, g_pl_t1, pr);
             PObjBase(xid);
             ObjectSetString(0, xid, OBJPROP_FONT, FONT);
@@ -1234,7 +1239,18 @@ void PlanLayout()
          ObjectSetDouble(0, xid, OBJPROP_PRICE, 0, pr);
          ObjectSetString(0, xid, OBJPROP_TEXT, StringFormat("TP%d  %dR  +%.2f $", k, k, g_pl_risk * k));
       }
-      else { ObjectDelete(0, lid); ObjectDelete(0, xid); }
+   }
+
+   // پاک‌کردن سطوح اضافه وقتی کاربر تارگت را به R پایین‌تری می‌کشد
+   int objTotal = ObjectsTotal(0, 0, -1);
+   for(int oi = objTotal - 1; oi >= 0; oi--)
+   {
+      string oname = ObjectName(0, oi, 0, -1);
+      bool isLevel = (StringFind(oname, PL + "l") == 0 || StringFind(oname, PL + "x") == 0);
+      if(!isLevel) continue;
+      string suffix = StringSubstr(oname, StringLen(PL) + 1);
+      int level = (int)StringToInteger(suffix);
+      if(level > maxLevels) ObjectDelete(0, oname);
    }
 
    //--- موقعیت پیکسلی
