@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.20 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.30 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.20"
+#property version   "1.30"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -95,6 +95,7 @@ ENUM_CHART_PROPERTY_INTEGER OP[4] = {CHART_SHOW_GRID, CHART_SHOW_ASK_LINE, CHART
 string   P, PS;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey, g_lastStatsRefresh = 0;
+datetime g_lastProtectionAttempt = 0, g_lastRiskEnforce = 0;
 int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
 bool     g_liveReady = true, g_realAccount = false, g_manualFreshStart = false;
    bool     g_dayRefVerified = false;
@@ -2563,12 +2564,23 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    }
 
    //--- مسدودی
-   if(g_liveReady && s_auto && (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 || (g_blocked == 3 && s_stop)))
-      if(CanSendLiveRequests() &&
-         (PositionsTotal() > 0 || OrdersTotal() > 0)) CloseEverything();
+   bool needsFullClose = (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 ||
+                          (g_blocked == 3 && s_stop));
+   if(g_liveReady && s_auto && needsFullClose && CanSendLiveRequests() &&
+      (PositionsTotal() > 0 || OrdersTotal() > 0) &&
+      (g_lastProtectionAttempt == 0 || now - g_lastProtectionAttempt >= 2))
+   {
+      g_lastProtectionAttempt = now;
+      CloseEverything();
+   }
 
    //--- ریسک شناور
-   if(g_liveReady && g_blocked == 0 && CanSendLiveRequests()) EnforceRisk();
+   if(g_liveReady && g_blocked == 0 && CanSendLiveRequests() &&
+      (g_lastRiskEnforce == 0 || now - g_lastRiskEnforce >= 1))
+   {
+      g_lastRiskEnforce = now;
+      EnforceRisk();
+   }
    CalcRisk();
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
