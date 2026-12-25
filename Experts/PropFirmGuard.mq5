@@ -1247,12 +1247,8 @@ void PlanLayout()
    ObjectSetInteger(0, PL + "rr2", OBJPROP_COLOR, fg);
 
    //--- نوار رنگی کنار باکس
-   int vx = MathMax(xl - 5, 0);
-   int hT = MathMax(2, MathAbs(yT - yE)), hS = MathMax(2, MathAbs(yS - yE));
    ObjectDelete(0, PL + "vt");
-   PxRect("vs", vx, MathMin(yS, yE), 4, hS);
-   ObjectSetInteger(0, PL + "vs", OBJPROP_BGCOLOR, dn);
-   ObjectSetInteger(0, PL + "vs", OBJPROP_COLOR, dn);
+   ObjectDelete(0, PL + "vs");
 }
 
 void CancelPlan()
