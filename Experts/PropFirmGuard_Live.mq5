@@ -737,7 +737,7 @@ void EnforcePendingRisk()
    if(!s_floatEnabled || s_mfloat <= 0) return;
    double totalLimit = s_account * s_mfloat / 100.0;
    double openRisk = 0, pendingRisk = 0, pendingPnlAtSL = 0;
-   int noSL = 0, pendingNoSL = 0;
+   int pendingNoSL = 0;
    CalcRisk();
    CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
    openRisk = c_totalRisk;
@@ -955,6 +955,15 @@ void GetStatus(string &st, color &sc, string &sh)
    {
       st = "اتصال به سرور معاملاتی برقرار نیست";
       sh = "Offline";
+      sc = cWarn;
+      return;
+   }
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
+      !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) ||
+      !AccountInfoInteger(ACCOUNT_TRADE_EXPERT))
+   {
+      st = "مجوز معامله برای ترمینال یا اکسپرت فعال نیست؛ فقط پایش انجام می‌شود";
+      sh = "Monitor Only";
       sc = cWarn;
       return;
    }
@@ -2237,9 +2246,10 @@ int OnInit()
    else if(accountMode == ACCOUNT_TRADE_MODE_CONTEST) g_accountMode = "CONTEST";
    else g_accountMode = "DEMO TEST";
 
-   P  = "PG_"  + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
-   PS = "PGS_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + AccountScope() + "_";
-   PL = "PGP_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
+   // Separate Global Variables and chart objects from Practice Edition.
+   P  = "PGL_"  + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
+   PS = "PGSL_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + AccountScope() + "_";
+   PL = "PGPL_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
    g_atr = iATR(_Symbol, _Period, 14);
    trade.SetAsyncMode(false);
    LoadSettings();
