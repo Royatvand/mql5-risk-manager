@@ -517,6 +517,7 @@ void InitializeLiveChallenge()
 
       dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
       dailyRefValid = (dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
+                       InpLiveDailyReferenceDate <= now &&
                        DayStart(InpLiveDailyReferenceDate) == DayStart(now));
 
       // Balance-at-reset is recoverable from deal history. Equity-at-reset is
@@ -2445,6 +2446,7 @@ void Update(bool refreshStats = true, bool drawPanel = true)
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
       bool manualRefValid = (!g_dailyReferenceMustChange && InpLiveDailyReferenceDate > 0 &&
+                             InpLiveDailyReferenceDate <= now &&
                              DayStart(InpLiveDailyReferenceDate) == ds);
       double base = c_bal;
       bool referenceKnown = false;
@@ -2736,6 +2738,7 @@ int OnInit()
          double dailyReference = s_higher ? InpLiveDailyReferenceEquity : InpLiveDailyReferenceBalance;
          if(!g_dailyReferenceMustChange && !g_manualFreshStart &&
             dailyReference > 0 && InpLiveDailyReferenceDate > 0 &&
+            InpLiveDailyReferenceDate <= TimeCurrent() &&
             DayStart(InpLiveDailyReferenceDate) == todayKey)
          {
             g_dayKey = todayKey;
