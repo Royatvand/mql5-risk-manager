@@ -2686,6 +2686,8 @@ int OnInit()
    PL = "PGPL_" + accountLogin + "_" + accountScope + "_";
    g_atr = iATR(_Symbol, _Period, 14);
    trade.SetAsyncMode(false);
+   trade.SetExpertMagicNumber(InpMagic);
+   trade.SetDeviationInPoints(30);
    LoadSettings();
 
    double baselineSignature = LiveBaselineSignature();
