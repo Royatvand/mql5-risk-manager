@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.32 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.33 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.32"
+#property version   "1.33"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -317,7 +317,6 @@ void SGVSet(string n, double v)
 }
 double SGVGetCompat(string currentKey, string legacyKey, double def)
 {
-   double value;
    string current = PS + currentKey;
    if(StringLen(current) <= 63 && GlobalVariableCheck(current))
       return GlobalVariableGet(current);
