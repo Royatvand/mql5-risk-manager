@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard.mq5  v6.43 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard.mq5  v6.44 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "6.43"
+#property version   "6.44"
 #property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
 
 #include <Trade\Trade.mqh>
@@ -1079,8 +1079,12 @@ double GetATR(){ return GetATRForSymbol(_Symbol); }
 double MinStopDist(string sym)
 {
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   double lv = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
-   return (MathMax(lv, 2.0) + 1.0) * pt;
+   if(pt <= 0) return 0;
+   double stops  = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   double freeze = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL);
+   // Respect both broker limits: a level inside the freeze zone cannot be
+   // modified, so trailing/break-even updates there would be rejected.
+   return (MathMax(MathMax(stops, freeze), 2.0) + 1.0) * pt;
 }
 
 void SetFillingFor(string sym)
