@@ -1,10 +1,10 @@
 //+------------------------------------------------------------------+
-//|  PropFirmGuard_Live.mq5  v1.37 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  PropFirmGuard_Live.mq5  v1.40 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "PropFirmGuard"
 #property link      "https://chartmasters.top"
-#property version   "1.37"
+#property version   "1.40"
 #property description "PropFirmGuard Live Edition - live prop account protection"
 
 #include <Trade\Trade.mqh>
@@ -148,21 +148,25 @@ const string FONT   = "Tahoma";
 const string FONT_B = "Tahoma Bold";
 
 //--- رنگ‌های پنل (با تم تغییر می‌کنند)
-color COL_BG     = C'11,16,26';
-color COL_BORDER = C'62,84,118';
-color COL_HDR    = C'19,29,46';
-color COL_CARD   = C'20,29,43';
-color COL_CARD2  = C'17,25,38';
-color COL_CBORD  = C'36,50,74';
-color COL_TRACK  = C'8,12,20';
-color COL_TXT    = C'236,243,253';
-color COL_MUTED  = C'140,157,184';
-color COL_BTN    = C'41,98,255';
-color COL_BTN2   = C'44,60,84';
-color COL_TICK   = C'215,225,242';
-color COL_FIELD  = C'8,12,20';
-color cUp = C'50,205,50', cDown = C'255,99,71', cWarn = C'255,152,0', cInfo = C'41,98,255';
-color cOn = C'27,112,83', cOff = C'111,59,65', cTgt = C'96,165,250';
+//--- Pro Panel v2 design tokens (dark defaults; SetPanelPalette refines per theme)
+color COL_BG     = C'10,15,26';    // #0A0F1A ink navy
+color COL_BORDER = C'38,52,80';    // #263450
+color COL_HDR    = C'13,20,36';    // #0D1424
+color COL_CARD   = C'17,26,44';    // #111A2C
+color COL_CARD2  = C'14,22,38';    // #0E1626
+color COL_CBORD  = C'30,42,66';    // #1E2A42
+color COL_HAIR   = C'27,41,66';    // #1B2942 hairline
+color COL_TRACK  = C'7,11,19';     // #070B13
+color COL_TXT    = C'237,242,250'; // #EDF2FA
+color COL_MUTED  = C'139,155,180'; // #8B9BB4
+color COL_BTN    = C'11,127,255';  // #0B7FFF azure primary
+color COL_BTN2   = C'27,39,64';    // #1B2740
+color COL_ACCENT = C'56,189,248';  // #38BDF8 cyan accent
+color COL_TICK   = C'199,210,228'; // #C7D2E4
+color COL_FIELD  = C'10,17,31';    // #0A111F
+color COL_WARN   = C'245,181,68';  // #F5B544 amber
+color cUp = C'52,211,153', cDown = C'244,63,94', cWarn = C'245,181,68', cInfo = C'56,189,248';
+color cOn = C'14,107,79', cOff = C'122,36,56', cTgt = C'56,189,248';
 
 //+------------------------------------------------------------------+
 //| رنگ، تم پنل و تم چارت                                            |
@@ -185,35 +189,30 @@ double Lum(color c)
 void SetPanelPalette()
 {
    int t = g_theme;
-   color bg = TH_BG[t], fg = TH_FG[t];
-   g_light = Lum(bg) > 140;
-   cUp = TH_UP[t]; cDown = TH_DN[t]; cWarn = C'255,152,0'; cInfo = C'41,98,255';
-   color pbg = g_light ? Mix(bg, clrBlack, 0.03) : Mix(bg, clrWhite, 0.04);
-   COL_BG     = pbg;
-   COL_BORDER = Mix(pbg, fg, 0.32);
-   COL_HDR    = Mix(pbg, fg, 0.08);
-   COL_CARD   = Mix(pbg, fg, 0.06);
-   COL_CARD2  = Mix(pbg, fg, 0.035);
-   COL_CBORD  = Mix(pbg, fg, 0.16);
-   COL_TRACK  = g_light ? Mix(pbg, fg, 0.12) : Mix(pbg, clrBlack, 0.4);
-   COL_TXT    = g_light ? fg : Mix(fg, clrWhite, 0.55);
-   COL_MUTED  = Mix(pbg, fg, g_light ? 0.70 : 0.75);
-   COL_BTN    = C'41,98,255';
-   COL_BTN2   = Mix(pbg, fg, 0.14);
-   COL_TICK   = COL_TXT;
-   COL_FIELD  = g_light ? clrWhite : COL_TRACK;
-   cOn        = Mix(cUp, clrBlack, 0.30);
-   cOff       = Mix(cDown, clrBlack, 0.30);
-   cTgt       = g_light ? C'41,98,255' : C'96,165,250';
-   if(!g_light)   // پالت پنل: بنفش-نیلی تیره، کارت‌های روشن‌تر، سبز مرواریدی و قرمز صورتی
+   g_light = Lum(TH_BG[t]) > 140;
+   //--- Pro Panel v2: premium dark trading-terminal palette; coherent light twin.
+   //    Panel tokens are fixed by design (chart colors still follow the theme).
+   if(g_light)
    {
-      COL_BG    = C'18,19,28';   COL_BORDER = C'38,38,56';  COL_HDR   = C'19,19,33';
-      COL_CARD  = C'37,36,53';   COL_CARD2  = C'33,33,49';  COL_CBORD = C'46,45,66';
-      COL_TRACK = C'18,19,28';   COL_FIELD  = C'18,19,28';  COL_BTN2  = C'57,59,77';
-      COL_TXT   = C'236,238,245'; COL_MUTED = C'155,158,178'; COL_TICK = C'236,238,245';
-      cUp = C'48,189,146'; cDown = C'224,72,104';
-      cOn = C'27,112,83';  cOff = C'111,59,65';
+      COL_BG = C'238,242,248'; COL_BORDER = C'195,208,226'; COL_HDR   = C'255,255,255';
+      COL_CARD = C'255,255,255'; COL_CARD2 = C'244,247,252'; COL_CBORD = C'216,225,238';
+      COL_HAIR = C'216,225,238'; COL_TRACK = C'223,231,242'; COL_FIELD = C'255,255,255';
+      COL_TXT = C'20,33,58';   COL_MUTED = C'91,107,132';  COL_TICK  = C'51,70,95';
+      COL_BTN = C'11,111,224'; COL_BTN2  = C'227,235,246'; COL_ACCENT = C'2,132,199';
+      cUp = C'5,150,105'; cDown = C'225,29,72'; cWarn = C'217,119,6'; cInfo = COL_ACCENT;
+      cOn = C'4,120,87';  cOff  = C'190,18,60'; cTgt  = COL_ACCENT;
    }
+   else
+   {
+      COL_BG = C'10,15,26';    COL_BORDER = C'38,52,80';   COL_HDR   = C'13,20,36';
+      COL_CARD = C'17,26,44';  COL_CARD2  = C'14,22,38';   COL_CBORD = C'30,42,66';
+      COL_HAIR = C'27,41,66';  COL_TRACK  = C'7,11,19';    COL_FIELD = C'10,17,31';
+      COL_TXT = C'237,242,250'; COL_MUTED = C'139,155,180'; COL_TICK = C'199,210,228';
+      COL_BTN = C'11,127,255'; COL_BTN2   = C'27,39,64';   COL_ACCENT = C'56,189,248';
+      cUp = C'52,211,153'; cDown = C'244,63,94'; cWarn = C'245,181,68'; cInfo = COL_ACCENT;
+      cOn = C'14,107,79';  cOff   = C'122,36,56'; cTgt  = COL_ACCENT;
+   }
+   COL_WARN = cWarn;
 }
 
 //--- ذخیره رنگ‌های اولیه چارت (فقط یک بار، قبل از اولین تغییر)
@@ -1264,7 +1263,7 @@ void Btn(string id, string txt, int rx, int ry, int w, int h, color bg, string t
    ObjectSetInteger(0, n, OBJPROP_FONTSIZE, SF(g_bfs));
    ObjectSetInteger(0, n, OBJPROP_COLOR, tc);
    ObjectSetInteger(0, n, OBJPROP_BGCOLOR, bg);
-   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, COL_BORDER);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, Mix(bg, COL_BG, g_light ? 0.10 : 0.38));
    if(tip != "") ObjectSetString(0, n, OBJPROP_TOOLTIP, tip);
 }
 void EditBox(string id, string txt, int rx, int ry, int w, int h)
@@ -1281,7 +1280,7 @@ void EditBox(string id, string txt, int rx, int ry, int w, int h)
    ObjectSetInteger(0, n, OBJPROP_READONLY, false);
    ObjectSetInteger(0, n, OBJPROP_COLOR, COL_TXT);
    ObjectSetInteger(0, n, OBJPROP_BGCOLOR, COL_FIELD);
-   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, COL_BORDER);
+   ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, COL_CBORD);
 }
 
 color RatioColor(double r){ return r >= 0.9 ? cDown : (r >= s_warn / 100.0 ? cWarn : cUp); }
@@ -1301,16 +1300,17 @@ void Card(string id, int ry, string label, string value, string pct, double rati
    bool off = (ratio < 0);
    color cc = off ? COL_MUTED : c;
    Rect(id + "c", 12, ry, PW - 24, 48, COL_CARD, COL_CBORD);
-   Rect(id + "s", PW - 16, ry + 1, 4, 46, cc, cc);
-   Lbl(id + "l", label, PW - 26, ry + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-   Lbl(id + "v", value, PW - 26, ry + 18, COL_TXT, 9, ANCHOR_RIGHT_UPPER, true);
-   if(pct != "") Lbl(id + "p", pct, 24, ry + 6, cc, 11, ANCHOR_LEFT_UPPER, true);
+   Rect(id + "h", 13, ry + 1, PW - 26, 1, Mix(cc, COL_CARD, 0.62), Mix(cc, COL_CARD, 0.62));
+   Rect(id + "s", PW - 15, ry + 7, 3, 34, cc, cc);
+   Lbl(id + "l", label, PW - 26, ry + 7, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   Lbl(id + "v", value, PW - 26, ry + 19, COL_TXT, 10, ANCHOR_RIGHT_UPPER, true);
+   if(pct != "") Lbl(id + "p", pct, 24, ry + 7, cc, 12, ANCHOR_LEFT_UPPER, true);
    double r = off ? 0 : ratio;
    if(r < 0) r = 0;
    if(r > 1) r = 1;
    int bw = PW - 24 - 12 - 12 - 6;   // عرض ثابت نوار
-   Rect(id + "bb", 24, ry + 37, bw, 5, COL_TRACK, COL_TRACK);
-   Rect(id + "bf", 24, ry + 37, (int)MathMax(1, bw * r), 5, cc, cc);
+   Rect(id + "bb", 24, ry + 38, bw, 4, COL_TRACK, COL_TRACK);
+   Rect(id + "bf", 24, ry + 38, (int)MathMax(1, bw * r), 4, cc, cc);
    if(tick && !off)
       Rect(id + "tk", 24 + (int)(bw * s_warn / 100.0), ry + 34, 2, 11, COL_TICK, COL_TICK);
 }
@@ -1318,8 +1318,9 @@ void Card(string id, int ry, string label, string value, string pct, double rati
 void Tile(string id, int rx, int ry, int w, int h, string label, string value, color c)
 {
    Rect(id + "c", rx, ry, w, h, COL_CARD, COL_CBORD);
-   Lbl(id + "l", label, rx + w / 2, ry + 11, COL_MUTED, 8, ANCHOR_CENTER);
-   Lbl(id + "v", value, rx + w / 2, ry + h - 14, c, 10, ANCHOR_CENTER, true);
+   Rect(id + "a", rx + w / 2 - 9, ry + 5, 18, 2, Mix(c, COL_CARD, 0.35), Mix(c, COL_CARD, 0.35));
+   Lbl(id + "l", label, rx + w / 2, ry + 14, COL_MUTED, 8, ANCHOR_CENTER);
+   Lbl(id + "v", value, rx + w / 2, ry + h - 13, c, 10, ANCHOR_CENTER, true);
 }
 
 //--- وضعیت کلی چالش
@@ -1383,20 +1384,32 @@ void DrawFrame(int H, string title)
    g_yoff = 0; g_panelH = H;
    GetStatus(st, sc, sh);
    Rect("bg", 0, 0, PW, H, COL_BG, COL_BORDER);
+   Rect("in", 1, 1, PW - 2, H - 2, COL_BG, COL_HAIR);
    Rect("hd", 1, 1, PW - 2, HDR_H - 4, COL_HDR, COL_HDR);
-   Rect("acc", 1, HDR_H - 3, PW - 2, 2, sc, sc);
+   Rect("acc", 1, HDR_H - 3, PW - 2, 1, Mix(sc, COL_BG, 0.45), Mix(sc, COL_BG, 0.45));
+   Rect("acc2", 1, HDR_H - 3, 76, 2, sc, sc);
    //--- نام اکسپرت + نقطه وضعیت (سبز = فعال، نارنجی = خطر، قرمز = نقض)
-   Lbl("title", "PropFirmGuard", 14, 9, COL_TXT, 11, ANCHOR_LEFT_UPPER, true);
-   Lbl("mode", g_accountMode, 157, 15, g_realAccount ? cWarn : cInfo, 8, ANCHOR_LEFT_UPPER, true);
+   Lbl("title", "PropFirmGuard", 14, 7, COL_TXT, 11, ANCHOR_LEFT_UPPER, true);
+   Lbl("sub", "R I S K   T E R M I N A L", 15, 24, COL_MUTED, 7, ANCHOR_LEFT_UPPER);
+   Lbl("mode", g_accountMode, PW >= 300 ? 214 : 157, 12, g_realAccount ? cWarn : cInfo, 8, ANCHOR_LEFT_UPPER, true);
    int dx = 14 + 118;
-   Rect("dotbg", dx, 8, 22, 20, Tint(sc), Tint(sc));
+   int pillW = (PW >= 300 ? 76 : 22);
+   Rect("dotbg", dx, 9, pillW, 19, Tint(sc), Mix(sc, COL_BG, 0.45));
    ObjectSetString(0, P + "dotbg", OBJPROP_TOOLTIP, st);
    Lbl("dot", "l", dx + 11, 18, sc, 10, ANCHOR_CENTER);
+   if(PW >= 300)
+   {
+      string pillTxt = sh;
+      if(sh == "Protection Failed") pillTxt = "Protection";
+      else if(sh == "Setup Required") pillTxt = "Setup";
+      else if(sh == "Monitor Only") pillTxt = "Monitor";
+      Lbl("pill", pillTxt, dx + 20, 12, sc, 8, ANCHOR_LEFT_UPPER, true);
+   }
    ObjectSetString(0, P + "dot", OBJPROP_FONT, "Wingdings");   // حرف l در Wingdings یک دایره است
    //--- دکمه‌های سمت راست: اندازه، مینیمایز، بستن
-   Btn("btn_scale", "Aa", PW - 94, 8, 26, 22, COL_HDR, "Panel size", COL_MUTED);
-   Btn("btn_min",   g_min ? "+" : "—", PW - 64, 8, 26, 22, COL_HDR, g_min ? "Expand" : "Minimize", COL_MUTED);
-   Btn("btn_close", "×", PW - 34, 8, 26, 22, COL_HDR, "Close (remove EA)", COL_MUTED);
+   Btn("btn_scale", "Aa", PW - 94, 8, 26, 22, COL_CARD2, "Panel size", COL_MUTED);
+   Btn("btn_min",   g_min ? "+" : "—", PW - 64, 8, 26, 22, COL_CARD2, g_min ? "Expand" : "Minimize", COL_MUTED);
+   Btn("btn_close", "×", PW - 34, 8, 26, 22, COL_CARD2, "Close (remove EA)", COL_MUTED);
 }
 
 //--- تب‌های اصلی: معامله / وضعیت پراپ / تنظیمات
@@ -1408,17 +1421,14 @@ void MainTabs()
    int sfs = g_bfs;
    if(PW < 300) g_bfs = 8;
    int pg[3]    = {2, 0, 1};
+   Rect("mtbg", 12, HDR_H + 4, PW - 24, 24, COL_CARD2, COL_CBORD);
    for(int t = 0; t < 3; t++)
    {
       int rx = 12 + t * (tw + 4);
       bool on = (g_page == pg[t]);
-      if(g_light)
-         Btn("mt" + IntegerToString(t), lb[t], rx, HDR_H + 4, tw, 24, on ? COL_BTN : COL_BTN2, "", on ? clrWhite : COL_TXT);
-      else
-      {
-         Btn("mt" + IntegerToString(t), lb[t], rx, HDR_H + 4, tw, 24, COL_CARD, "", on ? clrWhite : COL_MUTED);
-         if(on) Rect("ul" + IntegerToString(t), rx + 8, HDR_H + 4 + 21, tw - 16, 2, clrWhite, clrWhite);
-      }
+      color tabBg = on ? Mix(COL_ACCENT, COL_BG, g_light ? 0.86 : 0.78) : COL_CARD2;
+      Btn("mt" + IntegerToString(t), lb[t], rx, HDR_H + 4, tw, 24, tabBg, "", on ? COL_TXT : COL_MUTED);
+      if(on) Rect("ul" + IntegerToString(t), rx + 12, HDR_H + 4 + 21, tw - 24, 2, COL_ACCENT, COL_ACCENT);
    }
    g_bfs = sfs;
 }
@@ -1452,8 +1462,8 @@ void DrawThemeCards(int y0)
       string id = "th" + IntegerToString(t);
       bool on = (t == g_theme);
       color bg = TH_BG[t], fg = TH_FG[t];
-      if(on) Rect(id + "_a", rx - 2, ry - 2, tw + 4, 60, COL_BTN, COL_BTN);
-      Rect(id, rx, ry, tw, 56, bg, on ? COL_BTN : Mix(bg, fg, 0.28));
+      if(on) Rect(id + "_a", rx - 2, ry - 2, tw + 4, 60, COL_ACCENT, COL_ACCENT);
+      Rect(id, rx, ry, tw, 56, bg, on ? COL_ACCENT : Mix(bg, fg, 0.28));
       for(int i = 0; i < 6; i++)
       {
          color cc = UPF[i] ? TH_UP[t] : TH_DN[t];
@@ -1483,7 +1493,7 @@ void DrawSettings()
    for(int t = 0; t < 5; t++)
    {
       int rx = 12 + (4 - t) * (tw + 4);
-      Btn("btn_tab" + IntegerToString(t), TABLBL[t], rx, y, tw, 30, t == g_tab ? COL_BTN : COL_BTN2, "", t == g_tab ? clrWhite : COL_TXT);
+      Btn("btn_tab" + IntegerToString(t), TABLBL[t], rx, y, tw, 30, t == g_tab ? Mix(COL_ACCENT, COL_BG, g_light ? 0.86 : 0.78) : COL_BTN2, "", t == g_tab ? COL_TXT : COL_MUTED);
    }
    y += 38;
    if(g_tab == 3){ DrawThemeCards(y); y += 3 * 64; }
@@ -1494,7 +1504,7 @@ void DrawSettings()
    for(int r = 0; r < n; r++)
    {
       color rc = (r % 2 == 0) ? COL_CARD : COL_CARD2;
-      Rect("row" + IntegerToString(r), 12, y, PW - 24, rowH - 2, rc, rc);
+      Rect("row" + IntegerToString(r), 12, y, PW - 24, rowH - 2, rc, COL_CBORD);
       int code = it[r];
       if(code < 100)
       {
@@ -1552,14 +1562,15 @@ void CompactStatusCard(string id, int x, int y, int w, int h,
 {
    color cc = enabled ? accent : COL_MUTED;
    Rect(id+"c", x, y, w, h, COL_CARD, COL_CBORD);
-   Rect(id+"a", x, y, 3, h, cc, cc);
-   Lbl(id+"l", label, x+w-10, y+7, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-   Lbl(id+"v", value, x+w-10, y+23, COL_TXT, 9, ANCHOR_RIGHT_UPPER, true);
-   if(pct != "") Lbl(id+"p", pct, x+10, y+8, cc, 10, ANCHOR_LEFT_UPPER, true);
+   Rect(id+"h", x+1, y+1, w-2, 1, Mix(cc, COL_CARD, 0.62), Mix(cc, COL_CARD, 0.62));
+   Rect(id+"a", x, y+9, 3, h-18, cc, cc);
+   Lbl(id+"l", label, x+w-10, y+8, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   Lbl(id+"v", value, x+w-10, y+24, COL_TXT, 10, ANCHOR_RIGHT_UPPER, true);
+   if(pct != "") Lbl(id+"p", pct, x+10, y+8, cc, 11, ANCHOR_LEFT_UPPER, true);
    int bw=w-20;
-   Rect(id+"bb",x+10,y+h-10,bw,3,COL_TRACK,COL_TRACK);
+   Rect(id+"bb",x+10,y+h-11,bw,4,COL_TRACK,COL_TRACK);
    double rr=enabled ? MathMax(0.0,MathMin(1.0,ratio)) : 0.0;
-   if(enabled && rr>0) Rect(id+"bf",x+10,y+h-10,(int)MathMax(1,bw*rr),3,cc,cc);
+   if(enabled && rr>0) Rect(id+"bf",x+10,y+h-11,(int)MathMax(1,bw*rr),4,cc,cc);
 }
 
 void DrawStatus()
@@ -1584,8 +1595,9 @@ void DrawStatus()
    string pctText = g_liveReady ? ((pl>=0?"+":"")+DoubleToString(plPct,2)+"%") : "—";
 
    // خلاصه چالش: وضعیت و سود/زیان در یک نوار کوتاه
-   Rect("hero",12,80,PW-24,42,COL_CARD,COL_CBORD);
-   Rect("heros",PW-16,81,4,40,sc,sc);
+   Rect("hero",12,80,PW-24,42,Mix(COL_CARD, sc, g_light ? 0.10 : 0.14),Mix(sc, COL_CBORD, 0.55));
+   Rect("heroh",13,81,PW-26,1,Mix(sc, COL_CARD, 0.45),Mix(sc, COL_CARD, 0.45));
+   Rect("heros",PW-15,87,3,28,sc,sc);
    Lbl("h_l1","وضعیت",PW-27,86,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
    Lbl("h_v1",sh,PW-27,101,sc,9,ANCHOR_RIGHT_UPPER,true);
    Lbl("h_l2","سود/زیان",24,86,COL_MUTED,8,ANCHOR_LEFT_UPPER);
@@ -2573,7 +2585,7 @@ void DrawTrade()
    g_bfs = 8;
    int W = PW;
    int y = yc;
-   Rect("sec1", 4, y - 11, W - 8, 106, COL_CARD, COL_CARD);
+   Rect("sec1", 4, y - 11, W - 8, 106, COL_CARD, COL_CBORD);
 
    //--- ردیف مقدار: - مقدار + حالت CL   (ابعاد مطابق Cheragh)
    Btn("tr_minus", "-", 11, y, 20, 27, COL_BTN2, "", COL_TXT);
@@ -2584,9 +2596,9 @@ void DrawTrade()
 
    //--- Buy / Sell / Set
    y += 36;
-   color bBuy  = g_light ? Mix(COL_CARD, cUp, 0.40)   : C'30,54,60';
-   color bSell = g_light ? Mix(COL_CARD, cDown, 0.40) : C'80,37,58';
-   color tcB = g_light ? COL_TXT : C'176,205,200', tcS = g_light ? COL_TXT : C'214,178,194';
+   color bBuy  = g_light ? Mix(COL_CARD, cUp, 0.22)   : C'13,48,40';
+   color bSell = g_light ? Mix(COL_CARD, cDown, 0.22) : C'58,24,36';
+   color tcB = g_light ? COL_TXT : C'110,231,183', tcS = g_light ? COL_TXT : C'253,164,175';
    Btn("tr_buy",  "Buy",  11, y, 79, 23, bBuy, "", tcB);
    Btn("tr_sell", "Sell", 94, y, 79, 23, bSell, "", tcS);
    Rect("trsep", 181, y, 1, 50, COL_CBORD, COL_CBORD);
@@ -2610,7 +2622,7 @@ void DrawTrade()
 
    //--- کارت پوزیشن‌های باز
    y = ys2;
-   Rect("sec2", 4, y, W - 8, secH, COL_CARD, COL_CARD);
+   Rect("sec2", 4, y, W - 8, secH, COL_CARD, COL_CBORD);
    y += 4;
    Lbl("tph_l", "Open Positions", 14, y + 4, COL_MUTED, 9, ANCHOR_LEFT_UPPER);
    Rect("tph_nb", 112, y + 2, 22, 17, COL_BTN2, COL_BTN2);
@@ -2633,7 +2645,7 @@ void DrawTrade()
       bool sel = (t == g_sel);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double pr = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
-      Btn("pr_" + rid, "", 8, y, W - 16, 22, sel ? Mix(COL_CARD2, COL_BTN, 0.35) : COL_CARD2);
+      Btn("pr_" + rid, "", 8, y, W - 16, 22, sel ? Mix(COL_CARD2, COL_ACCENT, 0.28) : COL_CARD2);
       Lbl("pr_" + rid + "_a", PositionGetString(POSITION_SYMBOL), 14, y + 5, COL_TXT, 8, ANCHOR_LEFT_UPPER, true);
       Lbl("pr_" + rid + "_b", buy ? "B" : "S", 72, y + 5, buy ? cUp : cDown, 8, ANCHOR_LEFT_UPPER, true);
       Lbl("pr_" + rid + "_c", DoubleToString(PositionGetDouble(POSITION_VOLUME), LotDigits()), 84, y + 6, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
@@ -2650,7 +2662,7 @@ void DrawTrade()
    {
       bool tron = (g_sel != 0 && TrOn(g_sel));
       int bw = (W - 16 - 9) / 4;
-      Btn("ac_part", DoubleToString(s_part, 0) + "%", 8, y, bw, 20, g_light ? Mix(COL_CARD, COL_BTN, 0.45) : C'31,52,88', "Partial close", COL_TXT);
+      Btn("ac_part", DoubleToString(s_part, 0) + "%", 8, y, bw, 20, g_light ? Mix(COL_CARD, COL_BTN, 0.30) : C'18,42,74', "Partial close", COL_TXT);
       Btn("ac_tr", tron ? "TR ✓" : "TR", 8 + bw + 3, y, bw, 20, COL_BTN2, "Trailing stop", tron ? cUp : COL_TXT);
       Btn("ac_be", "BE", 8 + 2 * (bw + 3), y, bw, 20, COL_BTN2, "Move SL to entry", COL_TXT);
       Btn("ac_rf", "RF", 8 + 3 * (bw + 3), y, bw, 20, COL_BTN2, "Risk free: close half and SL to entry", COL_TXT);
@@ -2660,7 +2672,7 @@ void DrawTrade()
    //--- Total Profit
    color pc = sumP >= 0 ? cUp : cDown;
    Lbl("tpr_l", "Total Profit", 14, y + 6, COL_TXT, 9, ANCHOR_LEFT_UPPER, true);
-   Rect("tpr_b", 96, y + 3, W - 108, 20, g_light ? Tint(pc) : C'19,26,40', g_light ? pc : C'30,40,53');
+   Rect("tpr_b", 96, y + 3, W - 108, 20, g_light ? Tint(pc) : COL_CARD2, g_light ? pc : COL_CBORD);
    Lbl("tpr_v", StringFormat("%s%.2f %s  (%s%.2f %%)", sumP >= 0 ? "+" : "", sumP, c_cur, sumP >= 0 ? "+" : "", sumP / bal * 100.0),
        96 + (W - 108) / 2, y + 13, pc, 8, ANCHOR_CENTER, true);
    y = ys2 + secH + 4;
