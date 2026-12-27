@@ -2522,12 +2522,13 @@ void PlaceOrder()
    trade.SetTypeFilling(fillMode);
 
    bool ok = false;
+   double sendPrice = mktExec ? 0.0 : checkPrice;
    double sendSL = twoStepStops ? 0.0 : sl;
    double sendTP = twoStepStops ? 0.0 : tp;
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, checkPrice, sendSL, sendTP, "ATLAS");
-      else             ok = trade.Sell(lots, _Symbol, checkPrice, sendSL, sendTP, "ATLAS");
+      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, sendPrice, sendSL, sendTP, "ATLAS");
+      else             ok = trade.Sell(lots, _Symbol, sendPrice, sendSL, sendTP, "ATLAS");
    }
    else
    {
@@ -2544,24 +2545,33 @@ void PlaceOrder()
       string stopWarn = "";
       if(twoStepStops && (sl > 0 || tp > 0))
       {
-         ulong posTicket = trade.ResultOrder();
-         if(!PositionSelectByTicket(posTicket))
+         ulong posTicket = 0;
+         ulong dealTicket = trade.ResultDeal();
+         if(dealTicket > 0 && HistoryDealSelect(dealTicket))
          {
-            // Find newest position on _Symbol with InpMagic
-            datetime bestT = 0;
-            for(int pi = PositionsTotal() - 1; pi >= 0; pi--)
-            {
-               ulong pt = PositionGetTicket(pi);
-               if(pt == 0 || !PositionSelectByTicket(pt)) continue;
-               if(PositionGetString(POSITION_SYMBOL) == _Symbol && PositionGetInteger(POSITION_MAGIC) == InpMagic)
-               {
-                  datetime ptm = (datetime)PositionGetInteger(POSITION_TIME);
-                  if(ptm >= bestT){ bestT = ptm; posTicket = pt; }
-               }
-            }
+            ulong posId = (ulong)HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+            if(posId > 0 && PositionSelectByTicket(posId) &&
+               PositionGetString(POSITION_SYMBOL) == _Symbol &&
+               PositionGetInteger(POSITION_MAGIC) == InpMagic)
+               posTicket = posId;
          }
-         if(posTicket == 0 || !trade.PositionModify(posTicket, sl, tp))
-            stopWarn = " (خطا در ثبت SL/TP!)";
+         if(posTicket == 0)
+         {
+            ulong ordTicket = trade.ResultOrder();
+            if(ordTicket > 0 && PositionSelectByTicket(ordTicket) &&
+               PositionGetString(POSITION_SYMBOL) == _Symbol &&
+               PositionGetInteger(POSITION_MAGIC) == InpMagic)
+               posTicket = ordTicket;
+         }
+         if(posTicket == 0)
+            stopWarn = " (SL/TP روی تیکت جدید ثبت نشد!)";
+         else
+         {
+            bool modOk = trade.PositionModify(posTicket, sl, tp);
+            uint modRc = trade.ResultRetcode();
+            if(!modOk || (modRc != TRADE_RETCODE_DONE && modRc != TRADE_RETCODE_NO_CHANGES))
+               stopWarn = " (خطا در ثبت SL/TP!)";
+         }
       }
       if(rc == TRADE_RETCODE_DONE_PARTIAL)
          Msg("اجرای جزئی انجام شد" + stopWarn + warnSuffix);
