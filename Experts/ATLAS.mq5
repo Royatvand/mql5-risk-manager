@@ -242,7 +242,19 @@ void RestoreOriginals()
 //--- اعمال تم روی چارت متاتریدر
 void ApplyChart()
 {
-   if(g_theme <= 0){ RestoreOriginals(); ChartRedraw(); return; }
+   if(g_theme <= 0)
+   {
+      RestoreOriginals();
+      ChartSetInteger(0, CHART_SHOW_GRID, s_grid);
+      if(s_tv)
+      {
+         ChartSetInteger(0, CHART_SHOW_ASK_LINE, false);
+         ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, false);
+         ChartSetInteger(0, CHART_MODE, CHART_CANDLES);
+      }
+      ChartRedraw();
+      return;
+   }
    SaveOriginals();
    int t = g_theme;
    color bg = TH_BG[t], fg = TH_FG[t], up = TH_UP[t], dn = TH_DN[t];
@@ -1133,7 +1145,20 @@ void GetStatus(string &st, color &sc, string &sh)
    st = "فعال - مجاز به معامله"; sh = "فعال"; sc = cUp;
 }
 
-//--- قاب پنل: پس‌زمینه، هدر دوخطی، خط وضعیت، دکمه‌های مینیمایز و اندازه
+//--- قاب پنل: پس‌زمینه، هدر، خط وضعیت، دکمه‌های اندازه، مینیمایز و بستن (بدون MessageBox مودال)
+ulong  g_confirmCloseMs = 0;
+ulong  g_confirmResetMs = 0;
+ulong  g_rowTickets[3] = {0, 0, 0};
+int    g_posPage = 0;
+int    g_lastMaxLevels = 0;
+bool   g_savedShiftValid = false;
+bool   g_savedShift = false;
+double g_savedShiftSize = 20.0;
+double g_lastPlanSig = 0.0;
+string g_lastPlanStr = "";
+ulong  g_dragStartMs = 0;
+datetime g_lastBackScan = 0;
+
 void DrawFrame(int H, string title)
 {
    string st, sh; color sc;
@@ -1142,17 +1167,18 @@ void DrawFrame(int H, string title)
    Rect("bg", 0, 0, PW, H, COL_BG, COL_BORDER);
    Rect("hd", 1, 1, PW - 2, HDR_H - 4, COL_HDR, COL_HDR);
    Rect("acc", 1, HDR_H - 3, PW - 2, 2, sc, sc);
-   //--- نام اکسپرت + نقطه وضعیت (سبز = فعال، نارنجی = خطر، قرمز = نقض)
+   //--- نام اکسپرت + نقطه وضعیت (یونی‌کد تا بدون فونت Wingdings هم درست نمایش داده شود)
    Lbl("title", "ATLAS", 14, 9, COL_TXT, 11, ANCHOR_LEFT_UPPER, true);
-   int dx = 14 + 118;
+   int dx = 72;
    Rect("dotbg", dx, 8, 22, 20, Tint(sc), Tint(sc));
    ObjectSetString(0, P + "dotbg", OBJPROP_TOOLTIP, st);
-   Lbl("dot", "l", dx + 11, 18, sc, 10, ANCHOR_CENTER);
-   ObjectSetString(0, P + "dot", OBJPROP_FONT, "Wingdings");   // حرف l در Wingdings یک دایره است
-   //--- دکمه‌های سمت راست: اندازه، مینیمایز، بستن
+   Lbl("dot", "●", dx + 11, 18, sc, 10, ANCHOR_CENTER);
+   bool confirmClose = (g_confirmCloseMs > 0 && GetTickCount64() < g_confirmCloseMs);
+   //--- دکمه‌های سمت راست: اندازه، مینیمایز، بستن (دو‌مرحله‌ای غیرمسدودکننده)
    Btn("btn_scale", "Aa", PW - 94, 8, 26, 22, COL_HDR, "Panel size", COL_MUTED);
    Btn("btn_min",   g_min ? "+" : "—", PW - 64, 8, 26, 22, COL_HDR, g_min ? "Expand" : "Minimize", COL_MUTED);
-   Btn("btn_close", "×", PW - 34, 8, 26, 22, COL_HDR, "Close (remove EA)", COL_MUTED);
+   Btn("btn_close", confirmClose ? "×?" : "×", PW - 34, 8, 26, 22, confirmClose ? cDown : COL_HDR,
+       confirmClose ? "Click again to remove EA" : "Close (remove EA)", confirmClose ? clrWhite : COL_MUTED);
 }
 
 //--- تب‌های اصلی: معامله / وضعیت پراپ / تنظیمات
@@ -1224,10 +1250,9 @@ void DrawThemeCards(int y0)
 
 void DrawSettings()
 {
-   ClearUI();
    PW = PWM; g_bfs = 9;
    int rowH = 32;
-   int H = g_min ? HDR_H : HDR_H + MT + 8 + 30 + 8 + 10 * rowH + 8 + 34 + 12;
+   int H = g_min ? HDR_H : HDR_H + MT + 8 + 30 + 8 + 10 * rowH + 8 + 34 + 18 + 12;
    DrawFrame(H, "تنظیمات قوانین چالش");
    if(g_min){ ChartRedraw(); return; }
    MainTabs();
@@ -1257,35 +1282,54 @@ void DrawSettings()
          Lbl("sl" + IntegerToString(r), NLBL[code], PW - 22, y + 8, COL_MUTED, 9, ANCHOR_RIGHT_UPPER);
          string fv = (code == 11) ? DoubleToString(NumGet(code), LotDigits()) : Fmt(NumGet(code));
          EditBox("e_" + NKEY[code], fv, 22, y + 3, 100, rowH - 8);
+         if(code == 0) // e_account is read-only (ATL-31)
+         {
+            ObjectSetInteger(0, P + "e_account", OBJPROP_READONLY, true);
+            ObjectSetInteger(0, P + "e_account", OBJPROP_COLOR, COL_MUTED);
+            ObjectSetInteger(0, P + "e_account", OBJPROP_BGCOLOR, rc);
+         }
       }
       else
       {
          int b = code - 100;
-         Lbl("sl" + IntegerToString(r), BLBL[b], PW - 22, y + 8, COL_MUTED, 9, ANCHOR_RIGHT_UPPER);
+         Lbl("sl" + IntegerToString(r), BLBL[b], PW - 22, y + 8, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
          bool on = BoolGet(b);
-         Btn("t_" + BKEY[b], on ? "فعال" : "غیرفعال", 22, y + 3, 100, rowH - 8, on ? cOn : cOff);
+         if(b == 2) // Monitor-only golden rule
+            Btn("t_" + BKEY[b], "فقط هشدار", 22, y + 3, 100, rowH - 8, COL_BTN2, "اطلس معامله‌ای نمی‌بندد", COL_MUTED);
+         else
+            Btn("t_" + BKEY[b], on ? "فعال" : "غیرفعال", 22, y + 3, 100, rowH - 8, on ? cOn : cOff);
       }
       y += rowH;
    }
    if(g_tab == 1)
    {
-      Lbl("n1", "ریسک هر معامله = زیان تا حد ضرر، از قیمت ورود", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-      Lbl("n2", "ریسک شناور = جمع ریسک همه معاملات باز دارای SL", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n1", "ریسک هر معامله = زیان تا حد ضرر از ورود", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "ریسک شناور = جمع ریسک معاملات دارای SL", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
       Lbl("n3", "مقدار 0 یعنی آن قانون خاموش است", PW - 22, y + 42, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
    if(g_tab == 2)
-      Lbl("n1", "بستن خودکار: پس از نقض، تمام پوزیشن‌ها و سفارش‌های معلق حساب در همه نمادها بسته/حذف می‌شوند", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   {
+      Lbl("n1", "اطلس معامله‌ای را نمی‌بندد و دسترسی را قفل نمی‌کند.", PW - 22, y + 6, cWarn, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "فقط قوانین را نمایش و در نقض‌ها هشدار می‌دهد.", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   }
    if(g_tab == 3)
-      Lbl("n1", "تم روی خود چارت اعمال می‌شود. پیش‌فرض متاتریدر رنگ‌های اولیه را برمی‌گرداند.", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   {
+      Lbl("n1", "تم روی خود چارت اعمال می‌شود.", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "پیش‌فرض متاتریدر رنگ اولیه را برمی‌گرداند.", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+   }
    if(g_tab == 4)
    {
-      Lbl("n1", "حجم از روی فاصله ورود تا SL و ارزش واقعی پوینت محاسبه می‌شود", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-      Lbl("n2", "SL پیش‌فرض = ATR × ضریب، و TP = R/R × فاصله SL (روی چارت قابل کشیدن)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n1", "حجم از روی فاصله SL و ارزش واقعی پوینت حساب می‌شود.", PW - 22, y + 6, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
+      Lbl("n2", "SL = ATR × ضریب و TP = R/R × SL (قابل کشیدن روی چارت)", PW - 22, y + 24, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
    }
 
    int by = HDR_H + 8 + 38 + 10 * rowH + 8;
    Btn("btn_back", "بازگشت به پنل", 194, by, 174, 34, COL_BTN);
    Btn("btn_def",  "بازنشانی تنظیمات", 12, by, 174, 34, COL_BTN2, "", COL_TXT);
+   if(g_msg != "")
+      Lbl("stmsg", g_msg, PW - 14, by + 38, cWarn, 8, ANCHOR_RIGHT_UPPER, true);
+   else
+      ObjectDelete(0, P + "stmsg");
    g_yoff = 0;
    ChartRedraw();
 }
@@ -1302,58 +1346,64 @@ void CompactStatusCard(string id, int x, int y, int w, int h,
    Rect(id+"c", x, y, w, h, COL_CARD, COL_CBORD);
    Rect(id+"a", x, y, 3, h, cc, cc);
    Lbl(id+"l", label, x+w-10, y+7, COL_MUTED, 8, ANCHOR_RIGHT_UPPER);
-   Lbl(id+"v", value, x+w-10, y+23, COL_TXT, 9, ANCHOR_RIGHT_UPPER, true);
-   if(pct != "") Lbl(id+"p", pct, x+10, y+8, cc, 10, ANCHOR_LEFT_UPPER, true);
+   Lbl(id+"v", value, x+w-10, y+25, COL_TXT, 8, ANCHOR_RIGHT_UPPER, true);
+   if(pct != "") Lbl(id+"p", pct, x+10, y+7, cc, 9, ANCHOR_LEFT_UPPER, true);
+   else ObjectDelete(0, P + id + "p");
    int bw=w-20;
    Rect(id+"bb",x+10,y+h-10,bw,3,COL_TRACK,COL_TRACK);
    double rr=enabled ? MathMax(0.0,MathMin(1.0,ratio)) : 0.0;
    if(enabled && rr>0) Rect(id+"bf",x+10,y+h-10,(int)MathMax(1,bw*rr),3,cc,cc);
+   else ObjectDelete(0, P + id + "bf"); // remove stale bar (ATL-29)
 }
 
 void DrawStatus()
 {
    PW = PWM; g_bfs = 9;
-   bool dEn = s_daily > 0, tEn = s_max > 0;
+   bool dEn = (s_daily > 0 && s_account > 0), tEn = (s_max > 0 && s_account > 0);
    double riskLimit = IsFloatRiskActive() ? s_account * s_mfloat / 100.0 : 0;
    double pendingRisk = 0, pendingPnlAtSL = 0;
    int pendingNoSL = 0, pendingErr = 0;
    CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL, pendingErr);
    double managedRisk = c_totalRisk + pendingRisk;
    int managedNoSL = c_noSL + pendingNoSL;
-   int H = g_min ? HDR_H : 356;
+   bool hasBanner = (g_msg != "" || g_cashflowWarn || g_historyError || c_riskErr + pendingErr > 0);
+   int H = g_min ? HDR_H : (hasBanner ? 380 : 356);
    DrawFrame(H, "شبیه‌ساز قوانین پراپ فرم");
    if(g_min){ ChartRedraw(); return; }
    MainTabs(); g_yoff = 0;
 
    string st, sh; color sc; GetStatus(st, sc, sh);
-   double pl = c_eq - s_account, plPct = s_account > 0 ? pl / s_account * 100.0 : 0;
+   double eqNoCredit = c_eq - c_credit;
+   double pl = eqNoCredit - s_account, plPct = s_account > 0 ? pl / s_account * 100.0 : 0;
    color plc = pl >= 0 ? cUp : cDown;
 
-   // خلاصه چالش: وضعیت و سود/زیان در یک نوار کوتاه
-   Rect("hero",12,80,PW-24,42,COL_CARD,COL_CBORD);
-   Rect("heros",PW-16,81,4,40,sc,sc);
-   Lbl("h_l1","وضعیت",PW-27,86,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
+   // خلاصه چالش: وضعیت و سود/زیان بدون تداخل h_v2 / h_p2 (ATL-29)
+   Rect("hero",12,80,PW-24,44,COL_CARD,COL_CBORD);
+   Rect("heros",PW-16,81,4,42,sc,sc);
+   Lbl("h_l1","وضعیت",PW-27,85,COL_MUTED,8,ANCHOR_RIGHT_UPPER);
    Lbl("h_v1",sh,PW-27,101,sc,9,ANCHOR_RIGHT_UPPER,true);
-   Lbl("h_l2","سود/زیان",24,86,COL_MUTED,8,ANCHOR_LEFT_UPPER);
-   Lbl("h_v2",(pl>=0?"+":"")+Money(pl,2)+" "+c_cur,24,99,plc,11,ANCHOR_LEFT_UPPER,true);
-   Lbl("h_p2",(pl>=0?"+":"")+DoubleToString(plPct,2)+"%",125,99,COL_MUTED,8,ANCHOR_LEFT_UPPER);
+   Lbl("h_l2","سود/زیان"+(g_passed?" ★":""),24,84,COL_MUTED,8,ANCHOR_LEFT_UPPER);
+   Lbl("h_v2",(pl>=0?"+":"")+Money(pl,2)+" "+c_cur,24,98,plc,10,ANCHOR_LEFT_UPPER,true);
+   Lbl("h_p2",(pl>=0?"+":"")+DoubleToString(plPct,2)+"%",180,101,COL_MUTED,8,ANCHOR_LEFT_UPPER);
 
    int gap=8, cw=(PW-24-gap)/2, xR=12+cw+gap;
    double dRatio=dEn && c_dailyLimit>0 ? c_dailyLoss/c_dailyLimit : 0;
    double tRatio=tEn ? c_ddRatio : 0;
-   CompactStatusCard("cd",12,130,cw,62,"Daily Drawdown",
-      dEn ? Money(c_dailyLoss,2)+" / "+Money(c_dailyLimit,2)+" "+c_cur : "بدون محدودیت",
+   string dLbl = g_dayRefEst ? "Daily DD (EST)" : "Daily Drawdown";
+   string tLbl = (s_trailing ? "Max DD (Trl" : "Max DD (Fix") + (g_peakEst ? ",EST)" : ")");
+   CompactStatusCard("cd",12,132,cw,60,dLbl,
+      dEn ? Money(c_dailyLoss,0)+" / "+Money(c_dailyLimit,0)+" "+c_cur : "بدون محدودیت",
       dEn ? DoubleToString(dRatio*100,0)+"%" : "OFF",
       dRatio,dEn?RatioColor(dRatio):COL_MUTED,dEn);
-   CompactStatusCard("ct",xR,130,cw,62,"Max Drawdown"+string(s_trailing?" (Trailing)":" (Fixed)"),
-      tEn ? Money(c_ddUsed,2)+" / "+Money(c_ddLimit,2)+" "+c_cur : "بدون محدودیت",
+   CompactStatusCard("ct",xR,132,cw,60,tLbl,
+      tEn ? Money(c_ddUsed,0)+" / "+Money(c_ddLimit,0)+" "+c_cur : "بدون محدودیت",
       tEn ? DoubleToString(c_ddRatio*100,0)+"%" : "OFF",
       tRatio,tEn?RatioColor(tRatio):COL_MUTED,tEn);
 
    double pr=c_target>0?MathMax(0.0,c_pRatio):0;
    CompactStatusCard("cp",12,200,cw,62,"Target",
-      c_target>0?Money(MathMax(0.0,c_profit),2)+" / "+Money(c_target,2)+" "+c_cur:Money(c_profit,2)+" "+c_cur,
-      c_target>0?DoubleToString(pr*100,0)+"%":"بدون تارگت",
+      c_target>0?Money(MathMax(0.0,c_profit),0)+" / "+Money(c_target,0)+" "+c_cur:Money(c_profit,2)+" "+c_cur,
+      c_target>0?DoubleToString(pr*100,0)+"%":"OFF",
       pr,cTgt,c_target>0);
 
    double rRatio=0;
@@ -1362,23 +1412,39 @@ void DrawStatus()
    if(riskLimit<=0 && flAct && dEn && c_dailyLeft>0) rRatio=managedRisk/c_dailyLeft;
    else if(riskLimit<=0 && flAct && dEn) rRatio=1;
    string rtxt=!flAct?"غیرفعال":
-      (Money(managedRisk,2)+" "+c_cur+(riskLimit>0?" / "+Money(riskLimit,2)+" "+c_cur:
-      " ("+DoubleToString(managedRisk/MathMax(s_account,1.0)*100.0,2)+"%)"));
-   if(flAct && managedNoSL>0) rtxt+=" | NoSL:"+IntegerToString(managedNoSL);
-   if(c_riskErr+pendingErr>0) rtxt+=" | Err:"+IntegerToString(c_riskErr+pendingErr);
-   CompactStatusCard("cr",xR,200,cw,62,"ریسک باز + معلق",rtxt,
-      flAct?"فعال":"خاموش",rRatio,
+      (Money(managedRisk,0)+(riskLimit>0?"/"+Money(riskLimit,0):
+      " ("+DoubleToString(managedRisk/MathMax(s_account,1.0)*100.0,1)+"%)"));
+   if(managedNoSL>0) rtxt+=" NoSL:"+IntegerToString(managedNoSL);
+   if(c_riskErr+pendingErr>0) rtxt+=" Err:"+IntegerToString(c_riskErr+pendingErr);
+   CompactStatusCard("cr",xR,200,cw,62,"ریسک باز+معلق",rtxt,"",
+      rRatio,
       flAct?(managedNoSL>0||c_riskErr+pendingErr>0?cWarn:RatioColor(rRatio)):COL_MUTED,flAct);
-   Btn("float_toggle",flAct?"روشن":"خاموش",xR+cw-67,237,56,18,
+   // Place float_toggle neatly in top-left of card header so it never collides with text or progress bar (ATL-29)
+   Btn("float_toggle",flAct?"روشن":"خاموش",xR+8,204,48,17,
        flAct?cOn:cOff,"فعال/غیرفعال کردن هشدار ریسک شناور",COL_TXT);
 
-   // آمار کلیدی در دو ردیف کوتاه
+   // آمار کلیدی
+   datetime nowSrv = TimeTradeServer();
+   if(nowSrv <= 0) nowSrv = TimeCurrent();
    int tw=(PW-24-12)/4;
-   Tile("d1",12+3*(tw+4),272,tw,40,"روز معاملاتی",IntegerToString(c_tdays)+"/"+IntegerToString((int)s_mindays),c_tdays>=(int)s_mindays?cUp:COL_TXT);
-   Tile("d2",12+2*(tw+4),272,tw,40,"روز سپری‌شده",IntegerToString(c_elapsed),(s_maxdays>0&&c_elapsed>=(int)s_maxdays-3)?cWarn:COL_TXT);
-   Tile("d3",12+(tw+4),272,tw,40,"ریست روز",HMS((long)(g_dayKey+86400-TimeCurrent())),COL_MUTED);
-   Tile("d4",12,272,tw,40,"مانده امروز",dEn?c_cur+" "+Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
-   Btn("btn_reset","شروع چالش جدید",12,320,PW-24,28,COL_BTN2,"",COL_TXT);
+   Tile("d1",12+3*(tw+4),270,tw,40,"روز معاملاتی",IntegerToString(c_tdays)+"/"+IntegerToString((int)s_mindays),c_tdays>=(int)s_mindays?cUp:COL_TXT);
+   Tile("d2",12+2*(tw+4),270,tw,40,"روز سپری‌شده",IntegerToString(c_elapsed),(s_maxdays>0&&c_elapsed>=(int)s_maxdays-3)?cWarn:COL_TXT);
+   Tile("d3",12+(tw+4),270,tw,40,"ریست روز",HMS((long)(g_dayKey+86400-nowSrv)),COL_MUTED);
+   Tile("d4",12,270,tw,40,"مانده امروز",dEn?Money(MathMax(0.0,c_dailyLeft),0):"بدون حد",(dEn&&c_dailyLeft<=0)?cDown:COL_TXT);
+
+   bool confirmReset = (g_confirmResetMs > 0 && GetTickCount64() < g_confirmResetMs);
+   Btn("btn_reset", confirmReset ? "تأیید شروع چالش جدید؟ (کلیک دوباره)" : "شروع چالش جدید",
+       12,318,PW-24,28,confirmReset ? cDown : COL_BTN2,"",confirmReset ? clrWhite : COL_TXT);
+
+   if(hasBanner)
+   {
+      string btxt = g_msg;
+      if(btxt == "" && g_historyError) btxt = "خطای موقت خواندن تاریخچه حساب";
+      if(btxt == "" && (c_riskErr + pendingErr > 0)) btxt = "هشدار: خطای محاسبه ریسک (OrderCalcProfit)";
+      if(btxt == "" && g_cashflowWarn) btxt = "هشدار: واریز/برداشت امروز (" + Money(g_lastCashflowToday, 0) + ")";
+      Lbl("stmsg", btxt, PW - 14, 354, cWarn, 8, ANCHOR_RIGHT_UPPER, true);
+   }
+   else ObjectDelete(0, P + "stmsg");
    g_yoff=0; ChartRedraw();
 }
 //+------------------------------------------------------------------+
@@ -1634,15 +1700,7 @@ void PlanCreateObjects()
       ObjectSetString(0, n, OBJPROP_FONT, FONT_B);
       ObjectSetInteger(0, n, OBJPROP_FONTSIZE, 10);
    }
-   string vr[2] = {"vt", "vs"};
-   for(int i = 0; i < 2; i++)
-   {
-      n = PL + vr[i];
-      ObjectCreate(0, n, OBJ_RECTANGLE_LABEL, 0, 0, 0);
-      PObjBase(n);
-      ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
-      ObjectSetInteger(0, n, OBJPROP_BORDER_TYPE, BORDER_FLAT);
-   }
+   //--- R/R labels already created above; dead vt/vs removed (ATL-45)
 }
 
 void PxRect(string id, int x, int y, int w, int h)
@@ -1661,9 +1719,19 @@ void PxBar(string id, string txt, color tc, color bgc, color brd)
    ObjectSetInteger(0, n, OBJPROP_BGCOLOR, bgc);
    ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, brd);
 }
-int TextW(string s){ return (int)(StringLen(s) * 6.6) + 18; }
+int TextW(string s)
+{
+   double w = 0;
+   int n = StringLen(s);
+   for(int i = 0; i < n; i++)
+   {
+      ushort c = StringGetCharacter(s, i);
+      w += (c > 127) ? 7.4 : ((c >= 'A' && c <= 'Z') ? 7.2 : 6.4);
+   }
+   return (int)MathRound(w) + 18;
+}
 
-//--- چیدمان پلن: خطوط و باکس‌ها با زمان/قیمت، نوارها و دکمه‌ها با پیکسل
+//--- چیدمان پلن: خطوط و باکس‌ها با زمان/قیمت، نوارها و دکمه‌ها با پیکسل (با clamp و سقف maxLevels)
 void PlanLayout()
 {
    if(!g_pl_on) return;
@@ -1676,7 +1744,8 @@ void PlanLayout()
    //--- باکس‌ها و خطوط
    string z[2] = {"zt", "zs"};
    double zp[2];
-   zp[0] = g_pl_tp; zp[1] = g_pl_sl;
+   zp[0] = (g_pl_tp > 0 ? g_pl_tp : g_pl_entry);
+   zp[1] = (g_pl_sl > 0 ? g_pl_sl : g_pl_entry);
    for(int i = 0; i < 2; i++)
    {
       string n = PL + z[i];
@@ -1687,71 +1756,66 @@ void PlanLayout()
       color zc = Mix(bg, i == 0 ? up : dn, lb ? 0.22 : 0.30);
       ObjectSetInteger(0, n, OBJPROP_COLOR, zc);
    }
-   ObjectSetDouble(0, PL + "ht", OBJPROP_PRICE, g_pl_tp);
-   ObjectSetDouble(0, PL + "hs", OBJPROP_PRICE, g_pl_sl);
+   ObjectSetDouble(0, PL + "ht", OBJPROP_PRICE, zp[0]);
+   ObjectSetDouble(0, PL + "hs", OBJPROP_PRICE, zp[1]);
    ObjectSetDouble(0, PL + "he", OBJPROP_PRICE, g_pl_entry);
    ObjectSetInteger(0, PL + "ht", OBJPROP_COLOR, up);
    ObjectSetInteger(0, PL + "hs", OBJPROP_COLOR, dn);
    ObjectSetInteger(0, PL + "he", OBJPROP_COLOR, Mix(bg, fg, 0.65));
 
-   //--- سطوح پاداش پویا: از 1R تا آخرین سطح کامل قبل از تارگت کاربر
-   double dist = MathAbs(g_pl_entry - g_pl_sl);
-   int maxLevels = (int)MathFloor(g_pl_rr + 0.000001);
+   //--- سطوح پاداش پویا (سقف 10 سطح تا هیچ‌گاه آبجکت‌بمب ایجاد نشود — ATL-26)
+   double dist = (g_pl_sl > 0) ? MathAbs(g_pl_entry - g_pl_sl) : 0;
+   int maxLevels = (dist > 0 && g_pl_lots > 0 && g_pl_tp > 0) ? (int)MathFloor(g_pl_rr + 0.000001) : 0;
    if(maxLevels < 0) maxLevels = 0;
+   if(maxLevels > 10) maxLevels = 10;
    for(int k = 1; k <= maxLevels; k++)
    {
       string lid = PL + "l" + IntegerToString(k), xid = PL + "x" + IntegerToString(k);
-      if(dist > 0 && g_pl_lots > 0)
+      double pr = RoundToTick(_Symbol, g_pl_dir > 0 ? g_pl_entry + k * dist : g_pl_entry - k * dist);
+      if(ObjectFind(0, lid) < 0)
       {
-         double pr = NormalizeDouble(g_pl_dir > 0 ? g_pl_entry + k * dist : g_pl_entry - k * dist, _Digits);
-         if(ObjectFind(0, lid) < 0)
-         {
-            ObjectCreate(0, lid, OBJ_TREND, 0, g_pl_t1, pr, g_pl_t2, pr);
-            PObjBase(lid);
-            ObjectSetInteger(0, lid, OBJPROP_RAY_RIGHT, false);
-            ObjectSetInteger(0, lid, OBJPROP_STYLE, STYLE_DASH);
-            ObjectSetInteger(0, lid, OBJPROP_WIDTH, 1);
-         }
-         if(ObjectFind(0, xid) < 0)
-         {
-            ObjectCreate(0, xid, OBJ_TEXT, 0, g_pl_t1, pr);
-            PObjBase(xid);
-            ObjectSetString(0, xid, OBJPROP_FONT, FONT);
-            ObjectSetInteger(0, xid, OBJPROP_FONTSIZE, 9);
-            ObjectSetInteger(0, xid, OBJPROP_ANCHOR, ANCHOR_LEFT_LOWER);
-         }
-         ObjectSetInteger(0, lid, OBJPROP_TIME, 0, g_pl_t1);
-         ObjectSetInteger(0, lid, OBJPROP_TIME, 1, g_pl_t2);
-         ObjectSetDouble(0, lid, OBJPROP_PRICE, 0, pr);
-         ObjectSetDouble(0, lid, OBJPROP_PRICE, 1, pr);
-         color lc = Mix(bg, fg, 0.45);
-         ObjectSetInteger(0, lid, OBJPROP_COLOR, lc);
-         ObjectSetInteger(0, xid, OBJPROP_COLOR, lc);
-         ObjectSetInteger(0, xid, OBJPROP_TIME, 0, g_pl_t1 + PeriodSeconds());
-         ObjectSetDouble(0, xid, OBJPROP_PRICE, 0, pr);
-         ObjectSetString(0, xid, OBJPROP_TEXT, StringFormat("TP%d  %dR  +%.2f %s", k, k, g_pl_risk * k, c_cur));
+         ObjectCreate(0, lid, OBJ_TREND, 0, g_pl_t1, pr, g_pl_t2, pr);
+         PObjBase(lid);
+         ObjectSetInteger(0, lid, OBJPROP_RAY_RIGHT, false);
+         ObjectSetInteger(0, lid, OBJPROP_STYLE, STYLE_DASH);
+         ObjectSetInteger(0, lid, OBJPROP_WIDTH, 1);
       }
+      if(ObjectFind(0, xid) < 0)
+      {
+         ObjectCreate(0, xid, OBJ_TEXT, 0, g_pl_t1, pr);
+         PObjBase(xid);
+         ObjectSetString(0, xid, OBJPROP_FONT, FONT);
+         ObjectSetInteger(0, xid, OBJPROP_FONTSIZE, 9);
+         ObjectSetInteger(0, xid, OBJPROP_ANCHOR, ANCHOR_LEFT_LOWER);
+      }
+      ObjectSetInteger(0, lid, OBJPROP_TIME, 0, g_pl_t1);
+      ObjectSetInteger(0, lid, OBJPROP_TIME, 1, g_pl_t2);
+      ObjectSetDouble(0, lid, OBJPROP_PRICE, 0, pr);
+      ObjectSetDouble(0, lid, OBJPROP_PRICE, 1, pr);
+      color lc = Mix(bg, fg, 0.45);
+      ObjectSetInteger(0, lid, OBJPROP_COLOR, lc);
+      ObjectSetInteger(0, xid, OBJPROP_COLOR, lc);
+      ObjectSetInteger(0, xid, OBJPROP_TIME, 0, g_pl_t1 + PeriodSeconds());
+      ObjectSetDouble(0, xid, OBJPROP_PRICE, 0, pr);
+      ObjectSetString(0, xid, OBJPROP_TEXT, StringFormat("TP%d  %dR  +%.2f %s", k, k, g_pl_risk * k, c_cur));
    }
-
-   // پاک‌کردن سطوح اضافه وقتی کاربر تارگت را به R پایین‌تری می‌کشد
-   int objTotal = ObjectsTotal(0, 0, -1);
-   for(int oi = objTotal - 1; oi >= 0; oi--)
+   for(int k = maxLevels + 1; k <= g_lastMaxLevels; k++)
    {
-      string oname = ObjectName(0, oi, 0, -1);
-      bool isLevel = (StringFind(oname, PL + "l") == 0 || StringFind(oname, PL + "x") == 0);
-      if(!isLevel) continue;
-      string suffix = StringSubstr(oname, StringLen(PL) + 1);
-      int level = (int)StringToInteger(suffix);
-      if(level > maxLevels) ObjectDelete(0, oname);
+      ObjectDelete(0, PL + "l" + IntegerToString(k));
+      ObjectDelete(0, PL + "x" + IntegerToString(k));
    }
+   g_lastMaxLevels = maxLevels;
 
-   //--- موقعیت پیکسلی
-   int xl, xr, yE, yT, yS, tmp;
+   //--- موقعیت پیکسلی با بررسی هر ۴ فراخوانی (ATL-27)
+   int xl = 0, xr = 0, yE = 0, yT = 0, yS = 0, tmp = 0;
    if(!ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_entry, xl, yE)) return;
-   ChartTimePriceToXY(0, 0, g_pl_t2, g_pl_entry, xr, tmp);
-   ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_tp, tmp, yT);
-   ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_sl, tmp, yS);
+   if(!ChartTimePriceToXY(0, 0, g_pl_t2, g_pl_entry, xr, tmp)) xr = xl + 180;
+   bool okT = ChartTimePriceToXY(0, 0, g_pl_t1, zp[0], tmp, yT);
+   bool okS = ChartTimePriceToXY(0, 0, g_pl_t1, zp[1], tmp, yS);
+   if(!okT) yT = yE;
+   if(!okS) yS = yE;
    int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
+   int ch = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS);
    int bx = MathMax(xl + 4, 6);
    int BH = 20;
 
@@ -1764,88 +1828,121 @@ void PlanLayout()
       if(g_pl_dir > 0) side = (g_pl_entry < ref) ? "Buy Limit" : "Buy Stop";
       else             side = (g_pl_entry > ref) ? "Sell Limit" : "Sell Stop";
    }
-   string tTP = StringFormat("TP %s | +%.2f %s | +%.2f %% | %.0f pts | %.2fR",
-                             DoubleToString(g_pl_tp, _Digits), g_pl_profit, c_cur, g_pl_profit / bse * 100.0, g_pl_ptsTP, g_pl_rr);
-   string tSL = StringFormat("SL %s | -%.2f %s | -%.2f %% | %.0f pts | -1R",
-                             DoubleToString(g_pl_sl, _Digits), g_pl_risk, c_cur, g_pl_risk / bse * 100.0, g_pl_ptsSL);
-   string tEN = StringFormat("%s %s | Risk %.2f %s (%.2f %%)", side, DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, c_cur, g_pl_risk / bse * 100.0);
+   string tTP = (g_pl_tp > 0)
+      ? StringFormat("TP %s | +%.2f %s | +%.2f %% | %.0f pts | %.2fR",
+                     DoubleToString(g_pl_tp, _Digits), g_pl_profit, c_cur, g_pl_profit / bse * 100.0, g_pl_ptsTP, g_pl_rr)
+      : "TP OFF";
+   string tSL = (g_pl_sl > 0)
+      ? StringFormat("SL %s | -%.2f %s | -%.2f %% | %.0f pts | -1R",
+                     DoubleToString(g_pl_sl, _Digits), g_pl_risk, c_cur, g_pl_risk / bse * 100.0, g_pl_ptsSL)
+      : "SL OFF (ریسک نامحدود)";
+   string tEN = (g_pl_sl > 0)
+      ? StringFormat("%s %s | Risk %.2f %s (%.2f %%)", side, DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, c_cur, g_pl_risk / bse * 100.0)
+      : StringFormat("%s %s | NO SL (ریسک نامحدود)", side, DoubleToString(g_pl_lots, LotDigits()));
    string vio = g_pl_bad != "" ? g_pl_bad : g_pl_rule;
-   if(vio != "") tEN += "  |  " + vio;
+   if(vio != "") tEN += " | " + vio;
 
-   //--- نوار TP و SL بیرون از باکس
-   int wT = TextW(tTP), wS = TextW(tSL), wE = TextW(tEN);
+   //--- نوار TP و SL با clamp در عرض صفحه
+   int wT = MathMin(TextW(tTP), MathMax(120, cw - 12));
+   int wS = MathMin(TextW(tSL), MathMax(120, cw - 12));
+   int wE = MathMin(TextW(tEN), MathMax(140, cw - 140));
+   int bxE = (cw > 0) ? MathMax(6, MathMin(bx, MathMax(6, cw - wE - 130))) : bx;
+   int bxT = (cw > 0) ? MathMax(6, MathMin(bx, MathMax(6, cw - wT - 6))) : bx;
+   int bxS = (cw > 0) ? MathMax(6, MathMin(bx, MathMax(6, cw - wS - 6))) : bx;
    int yTb = (yT < yE) ? yT - BH : yT;
    int ySb = (yS < yE) ? yS - BH : yS;
-   PxRect("bt", bx, yTb, wT, BH);
-   PxRect("bs", bx, ySb, wS, BH);
+   if(ch > 0){ yTb = MathMax(2, MathMin(yTb, ch - BH - 2)); ySb = MathMax(2, MathMin(ySb, ch - BH - 2)); }
+   PxRect("bt", bxT, yTb, wT, BH);
+   PxRect("bs", bxS, ySb, wS, BH);
    color tcU = Lum(up) > 170 ? clrBlack : clrWhite;
    color tcD = Lum(dn) > 170 ? clrBlack : clrWhite;
    PxBar("bt", tTP, tcU, up, up);
    PxBar("bs", tSL, tcD, dn, dn);
 
-   //--- نوار ورود و دکمه‌ها
+   //--- نوار ورود و دکمه‌ها (همیشه داخل پنجره چارت!)
    color ebg = Mix(bg, fg, 0.14);
-   color etx = vio != "" ? dn : fg;
+   color etx = (g_pl_bad != "") ? dn : (g_pl_rule != "" ? cWarn : fg);
    if(vio != "" && lb) etx = C'180,30,30';
-   PxRect("be", bx, yE - BH / 2, wE, BH);
+   int yEb = (ch > 0) ? MathMax(BH / 2 + 2, MathMin(yE, ch - BH / 2 - 2)) : yE;
+   PxRect("be", bxE, yEb - BH / 2, wE, BH);
    PxBar("be", tEN, etx, ebg, Mix(bg, fg, 0.30));
-   int bxx = bx + wE + 6;
-   PxRect("bcan", bxx, yE - BH / 2, 60, BH);
-   PxRect("bset", bxx + 66, yE - BH / 2, 58, BH);
+   int bxx = bxE + wE + 6;
+   if(cw > 0 && bxx + 124 > cw - 4) bxx = MathMax(6, cw - 128);
+   PxRect("bcan", bxx, yEb - BH / 2, 60, BH);
+   PxRect("bset", bxx + 66, yEb - BH / 2, 58, BH);
    ObjectSetString(0, PL + "bcan", OBJPROP_TEXT, "Cancel");
    ObjectSetInteger(0, PL + "bcan", OBJPROP_COLOR, fg);
    ObjectSetInteger(0, PL + "bcan", OBJPROP_BGCOLOR, ebg);
    ObjectSetInteger(0, PL + "bcan", OBJPROP_BORDER_COLOR, Mix(bg, fg, 0.30));
    ObjectSetString(0, PL + "bset", OBJPROP_TEXT, "Set >");
-   bool bad = (g_pl_bad != "") || (g_pl_rule != "" && s_auto);
-   ObjectSetInteger(0, PL + "bset", OBJPROP_COLOR, bad ? clrWhite : clrBlack);
-   ObjectSetInteger(0, PL + "bset", OBJPROP_BGCOLOR, bad ? dn : clrWhite);
-   ObjectSetInteger(0, PL + "bset", OBJPROP_BORDER_COLOR, bad ? dn : clrWhite);
+   // Button color matches monitor-only semantics: red=invalid, orange=rule warning (still clickable), white=OK
+   color bsetBg = (g_pl_bad != "") ? dn : (g_pl_rule != "" ? cWarn : clrWhite);
+   color bsetFg = (g_pl_bad != "") ? clrWhite : clrBlack;
+   ObjectSetInteger(0, PL + "bset", OBJPROP_COLOR, bsetFg);
+   ObjectSetInteger(0, PL + "bset", OBJPROP_BGCOLOR, bsetBg);
+   ObjectSetInteger(0, PL + "bset", OBJPROP_BORDER_COLOR, bsetBg);
 
    //--- R/R در سمت چپ باکس
-   int lx = MathMax(xl - 10, 84);
+   int lx = MathMax(bxE - 10, 84);
    ObjectSetInteger(0, PL + "rr1", OBJPROP_XDISTANCE, lx);
-   ObjectSetInteger(0, PL + "rr1", OBJPROP_YDISTANCE, yE - 20);
+   ObjectSetInteger(0, PL + "rr1", OBJPROP_YDISTANCE, yEb - 20);
    ObjectSetString(0, PL + "rr1", OBJPROP_TEXT, "R/R");
    ObjectSetInteger(0, PL + "rr1", OBJPROP_COLOR, Mix(bg, fg, 0.6));
    ObjectSetInteger(0, PL + "rr2", OBJPROP_XDISTANCE, lx);
-   ObjectSetInteger(0, PL + "rr2", OBJPROP_YDISTANCE, yE - 2);
-   ObjectSetString(0, PL + "rr2", OBJPROP_TEXT, StringFormat("1 : %.2f", g_pl_rr));
+   ObjectSetInteger(0, PL + "rr2", OBJPROP_YDISTANCE, yEb - 2);
+   ObjectSetString(0, PL + "rr2", OBJPROP_TEXT, (g_pl_rr > 0 ? StringFormat("1 : %.2f", g_pl_rr) : "—"));
    ObjectSetInteger(0, PL + "rr2", OBJPROP_COLOR, fg);
+}
 
-   //--- نوار رنگی کنار باکس
-   ObjectDelete(0, PL + "vt");
-   ObjectDelete(0, PL + "vs");
+void RestoreChartShift()
+{
+   if(!g_savedShiftValid) return;
+   ChartSetInteger(0, CHART_SHIFT, g_savedShift);
+   ChartSetDouble(0, CHART_SHIFT_SIZE, g_savedShiftSize);
+   g_savedShiftValid = false;
 }
 
 void CancelPlan()
 {
    ObjectsDeleteAll(0, PL);
    g_pl_on = false;
+   g_lastMaxLevels = 0;
+   g_lastPlanSig = 0.0;
+   g_lastPlanStr = "";
    if(g_pl_drag != 0){ g_pl_drag = 0; ChartSetInteger(0, CHART_MOUSE_SCROLL, true); }
+   RestoreChartShift();
    ChartRedraw();
 }
 
 void StartPlan(int dir, bool pend)
 {
-   string v = RuleCheck(0);
-   if(v != ""){ Msg(v); return; }
    CancelPlan();
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID), ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    if(bid <= 0 || ask <= 0){ Msg("قیمت در دسترس نیست"); return; }
+   datetime t0 = iTime(_Symbol, _Period, 0);
+   if(t0 <= 0){ Msg("داده کندل آماده نیست"); return; }
+
    double atr = GetATR();
-   double minD = MinStopDist(_Symbol);
+   double minD = MinStopDist(_Symbol, false);
    double dist = MathMax(atr * s_atrm, minD * 2.0);
+   double pendOff = MathMax(0.5 * atr, minD * 1.5);
    g_pl_dir = dir; g_pl_pend = pend;
    if(!pend) g_pl_entry = dir > 0 ? ask : bid;
-   else      g_pl_entry = dir > 0 ? bid - 0.5 * atr : ask + 0.5 * atr;
-   g_pl_entry = NormalizeDouble(g_pl_entry, _Digits);
-   g_pl_sl = NormalizeDouble(dir > 0 ? g_pl_entry - dist : g_pl_entry + dist, _Digits);
-   g_pl_tp = NormalizeDouble(dir > 0 ? g_pl_entry + dist * s_rr : g_pl_entry - dist * s_rr, _Digits);
+   else      g_pl_entry = dir > 0 ? bid - pendOff : ask + pendOff;
+   g_pl_entry = RoundToTick(_Symbol, g_pl_entry);
+   g_pl_sl = RoundToTick(_Symbol, dir > 0 ? g_pl_entry - dist : g_pl_entry + dist);
+   g_pl_tp = RoundToTick(_Symbol, dir > 0 ? g_pl_entry + dist * s_rr : g_pl_entry - dist * s_rr);
    int ps = PeriodSeconds();
-   g_pl_t0 = iTime(_Symbol, _Period, 0);
-   g_pl_t1 = g_pl_t0 - 8 * ps;
-   g_pl_t2 = g_pl_t0 + 22 * ps;
+   if(ps <= 0) ps = 60;
+   g_pl_t0 = t0;
+   g_pl_t1 = t0 - 8 * ps;
+   g_pl_t2 = t0 + 22 * ps;
+   if(!g_savedShiftValid)
+   {
+      g_savedShift = (bool)ChartGetInteger(0, CHART_SHIFT);
+      g_savedShiftSize = ChartGetDouble(0, CHART_SHIFT_SIZE);
+      g_savedShiftValid = true;
+   }
    ChartSetInteger(0, CHART_SHIFT, true);
    ChartSetDouble(0, CHART_SHIFT_SIZE, 35.0);
    g_pl_on = true;
@@ -1853,27 +1950,45 @@ void StartPlan(int dir, bool pend)
    PlanCalc();
    PlanLayout();
    ChartRedraw();
-   Msg("");
+   Msg(g_pl_rule);
 }
 
-//--- هر تیک: قیمت ورود مارکت زنده، حرکت باکس با کندل جدید
+//--- هر تیک: فقط در صورت تغییر واقعی بازمحاسبه/رسم شود و در گپ آخر هفته با تعداد کندل جابه‌جا شود (ATL-28)
 void PlanTick()
 {
    if(!g_pl_on) return;
+   bool dirty = false;
    datetime t0 = iTime(_Symbol, _Period, 0);
    if(t0 != g_pl_t0 && t0 > 0)
    {
-      long d = (long)(t0 - g_pl_t0);
-      g_pl_t1 += (datetime)d; g_pl_t2 += (datetime)d; g_pl_t0 = t0;
+      int ps = PeriodSeconds();
+      if(ps <= 0) ps = 60;
+      g_pl_t0 = t0;
+      g_pl_t1 = t0 - 8 * ps;
+      g_pl_t2 = t0 + 22 * ps;
+      dirty = true;
    }
    if(!g_pl_pend && g_pl_drag == 0)
    {
       double p = g_pl_dir > 0 ? SymbolInfoDouble(_Symbol, SYMBOL_ASK) : SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      if(p > 0) g_pl_entry = NormalizeDouble(p, _Digits);
+      if(p > 0)
+      {
+         p = RoundToTick(_Symbol, p);
+         if(MathAbs(p - g_pl_entry) > _Point * 0.1)
+         { g_pl_entry = p; dirty = true; }
+      }
    }
+   if(!dirty) return;
    PlanCalc();
-   PlanLayout();
-   ChartRedraw();
+   double sigNum = g_pl_entry + g_pl_sl * 3.1 + g_pl_tp * 7.3 + g_pl_lots * 11.7 + (double)g_pl_t0;
+   string sigStr = g_pl_bad + "|" + g_pl_rule;
+   if(MathAbs(sigNum - g_lastPlanSig) > 1e-10 || sigStr != g_lastPlanStr)
+   {
+      g_lastPlanSig = sigNum;
+      g_lastPlanStr = sigStr;
+      PlanLayout();
+      ChartRedraw();
+   }
 }
 
 //--- کشیدن خط‌ها با ماوس
@@ -1891,27 +2006,29 @@ bool InPanel(int mx, int my)
 
 void PlanDragStart(int mx, int my)
 {
-   int xl, xr, yE, yT, yS, tmp;
-   if(!ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_entry, xl, yE)) return;
-   ChartTimePriceToXY(0, 0, g_pl_t2, g_pl_entry, xr, tmp);
-   ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_tp, tmp, yT);
-   ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_sl, tmp, yS);
-   int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
-   if(mx < MathMax(0, xl - 60) || mx > MathMin(cw, xr)) return;
    if(InObj(PL + "bset", mx, my) || InObj(PL + "bcan", mx, my)) return;
    int best = 0, bd = 9;
-   if(InObj(PL + "bt", mx, my)){ best = 3; bd = 0; }
-   else if(InObj(PL + "bs", mx, my)){ best = 2; bd = 0; }
+   // Check pill hit-boxes BEFORE xl..xr bounds so wide bars are always draggable (ATL-27)
+   if(InObj(PL + "bt", mx, my) && g_pl_tp > 0){ best = 3; bd = 0; }
+   else if(InObj(PL + "bs", mx, my) && g_pl_sl > 0){ best = 2; bd = 0; }
    else if(g_pl_pend && InObj(PL + "be", mx, my)){ best = 1; bd = 0; }
-   if(best == 0)
+   else
    {
-      if(MathAbs(my - yT) < bd){ best = 3; bd = MathAbs(my - yT); }
-      if(MathAbs(my - yS) < bd){ best = 2; bd = MathAbs(my - yS); }
+      int xl = 0, xr = 0, yE = 0, yT = 0, yS = 0, tmp = 0;
+      if(!ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_entry, xl, yE)) return;
+      if(!ChartTimePriceToXY(0, 0, g_pl_t2, g_pl_entry, xr, tmp)) return;
+      bool okT = (g_pl_tp > 0) && ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_tp, tmp, yT);
+      bool okS = (g_pl_sl > 0) && ChartTimePriceToXY(0, 0, g_pl_t1, g_pl_sl, tmp, yS);
+      int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
+      if(mx < MathMax(0, xl - 60) || mx > MathMin(cw, xr)) return;
+      if(okT && MathAbs(my - yT) < bd){ best = 3; bd = MathAbs(my - yT); }
+      if(okS && MathAbs(my - yS) < bd){ best = 2; bd = MathAbs(my - yS); }
       if(g_pl_pend && MathAbs(my - yE) < bd){ best = 1; bd = MathAbs(my - yE); }
    }
    if(best > 0)
    {
       g_pl_drag = best;
+      g_dragStartMs = GetTickCount64();
       ChartSetInteger(0, CHART_MOUSE_SCROLL, false);
    }
 }
@@ -1919,23 +2036,33 @@ void PlanDragMove(int mx, int my)
 {
    datetime tt; double pp; int sw;
    if(!ChartXYToTimePrice(0, mx, my, sw, tt, pp)) return;
-   pp = NormalizeDouble(pp, _Digits);
-   double minD = MinStopDist(_Symbol);
-   if(g_pl_drag == 2)
+   pp = RoundToTick(_Symbol, pp);
+   double minD = MinStopDist(_Symbol, false);
+   if(g_pl_drag == 2 && g_pl_sl > 0)
    {
       if(g_pl_dir > 0) pp = MathMin(pp, g_pl_entry - minD); else pp = MathMax(pp, g_pl_entry + minD);
-      g_pl_sl = pp;
+      g_pl_sl = RoundToTick(_Symbol, pp);
    }
-   else if(g_pl_drag == 3)
+   else if(g_pl_drag == 3 && g_pl_tp > 0)
    {
       if(g_pl_dir > 0) pp = MathMax(pp, g_pl_entry + minD); else pp = MathMin(pp, g_pl_entry - minD);
-      g_pl_tp = pp;
+      g_pl_tp = RoundToTick(_Symbol, pp);
    }
    else if(g_pl_drag == 1)
    {
-      if(g_pl_dir > 0) pp = MathMax(g_pl_sl + minD, MathMin(pp, g_pl_tp - minD));
-      else             pp = MathMax(g_pl_tp + minD, MathMin(pp, g_pl_sl - minD));
-      g_pl_entry = pp;
+      double lo = -1e18, hi = 1e18;
+      if(g_pl_dir > 0)
+      {
+         if(g_pl_sl > 0) lo = g_pl_sl + minD;
+         if(g_pl_tp > 0) hi = g_pl_tp - minD;
+      }
+      else
+      {
+         if(g_pl_tp > 0) lo = g_pl_tp + minD;
+         if(g_pl_sl > 0) hi = g_pl_sl - minD;
+      }
+      if(lo <= hi) pp = MathMax(lo, MathMin(pp, hi));
+      g_pl_entry = RoundToTick(_Symbol, pp);
    }
    PlanCalc();
    PlanLayout();
@@ -1944,6 +2071,7 @@ void PlanDragMove(int mx, int my)
 void PlanDragEnd()
 {
    g_pl_drag = 0;
+   g_dragStartMs = 0;
    ChartSetInteger(0, CHART_MOUSE_SCROLL, true);
 }
 
@@ -2411,12 +2539,16 @@ void DrawTrade()
 {
    PW = PWT;
    int total = PositionsTotal();
-   int rows = MathMin(3, total);
-   int hsum = g_pl_on ? 30 : 0;
-   int secH = 4 + 22 + rows * 24 + (total > rows ? 12 : 0) + (total > 0 ? 24 : 0) + 26 + 4;
-   int yc = HDR_H + 14;                 // بالای ردیف مقدار
-   int ys2 = yc + 98 + hsum;            // بالای کارت پوزیشن‌ها
-   int H = g_min ? HDR_H : ys2 + secH + (g_msg != "" ? 16 : 0) + 6 + MT;
+   int maxPage = (total > 0) ? ((total - 1) / 3) : 0;
+   if(g_posPage > maxPage) g_posPage = maxPage;
+   if(g_posPage < 0) g_posPage = 0;
+   int startIdx = g_posPage * 3;
+   int rows = MathMin(3, MathMax(0, total - startIdx));
+   int hsum = g_pl_on ? 32 : 0;
+   int secH = 4 + 22 + rows * 24 + (total > 3 ? 18 : 0) + (total > 0 ? 24 : 0) + 26 + 4;
+   int yc = HDR_H + 14;
+   int ys2 = yc + 98 + hsum;
+   int H = g_min ? HDR_H : ys2 + secH + (g_msg != "" ? 18 : 0) + 6 + MT;
    DrawFrame(H, "Trade");
    if(g_min){ ChartRedraw(); return; }
    MainTabs();
@@ -2426,7 +2558,7 @@ void DrawTrade()
    int y = yc;
    Rect("sec1", 4, y - 11, W - 8, 106, COL_CARD, COL_CARD);
 
-   //--- ردیف مقدار: - مقدار + حالت CL   (ابعاد مطابق Cheragh)
+   //--- ردیف مقدار: - مقدار + حالت CL
    Btn("tr_minus", "-", 11, y, 20, 27, COL_BTN2, "", COL_TXT);
    EditKeep("e_tv", s_rmode ? Fmt(s_riskpct) : DoubleToString(s_lot, LotDigits()), 32, y, 78, 27);
    Btn("tr_plus", "+", 110, y, 20, 27, COL_BTN2, "", COL_TXT);
@@ -2441,25 +2573,34 @@ void DrawTrade()
    Btn("tr_buy",  "Buy",  11, y, 79, 23, bBuy, "", tcB);
    Btn("tr_sell", "Sell", 94, y, 79, 23, bSell, "", tcS);
    Rect("trsep", 181, y, 1, 50, COL_CBORD, COL_CBORD);
-   Btn("tr_set", "Set >", 189, y, 50, 23, g_pl_on ? clrWhite : COL_BTN2, "", g_pl_on ? clrBlack : COL_TXT);
+   color tsetBg = !g_pl_on ? COL_BTN2 : (g_pl_bad != "" ? cDown : (g_pl_rule != "" ? cWarn : clrWhite));
+   color tsetFg = !g_pl_on ? COL_TXT  : (g_pl_bad != "" ? clrWhite : clrBlack);
+   Btn("tr_set", "Set >", 189, y, 50, 23, tsetBg, "", tsetFg);
    y += 27;
    Btn("tr_pbuy",  "Pend. Buy",  11, y, 79, 23, bBuy, "", tcB);
    Btn("tr_psell", "Pend. Sell", 94, y, 79, 23, bSell, "", tcS);
    Btn("tr_cancel", "Cancel", 189, y, 50, 23, COL_BTN2, "", COL_TXT);
 
-   //--- خلاصه پلن (فقط وقتی پلن روی چارت هست)
+   //--- خلاصه پلن (کوتاه‌شده تا از عرض 250px بیرون نزند — ATL-30)
    if(g_pl_on)
    {
       double b = g_pl_base > 0 ? g_pl_base : 1.0;
       string vio = g_pl_bad != "" ? g_pl_bad : g_pl_rule;
-      Lbl("trsum", StringFormat("Lot %s  |  Risk %.2f %s (%.2f%%)", DoubleToString(g_pl_lots, LotDigits()), g_pl_risk, c_cur, g_pl_risk / b * 100.0),
-          10, yc + 98, COL_TXT, 8, ANCHOR_LEFT_UPPER);
-      if(vio != "") Lbl("trvio", vio, 10, yc + 112, cDown, 8, ANCHOR_LEFT_UPPER, true);
-      else Lbl("trvio", StringFormat("R/R 1:%.2f  |  Spread %d", g_pl_rr, (int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD)),
-               10, yc + 112, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
+      string sumTxt = (g_pl_sl > 0)
+         ? StringFormat("Lot %s | %.1f%% (%.0f %s)", DoubleToString(g_pl_lots, LotDigits()), g_pl_risk / b * 100.0, g_pl_risk, c_cur)
+         : StringFormat("Lot %s | NO SL", DoubleToString(g_pl_lots, LotDigits()));
+      Lbl("trsum", sumTxt, 10, yc + 98, COL_TXT, 8, ANCHOR_LEFT_UPPER);
+      if(vio != "")
+      {
+         string vt = (StringLen(vio) > 36) ? (StringSubstr(vio, 0, 33) + "...") : vio;
+         Lbl("trvio", vt, 10, yc + 112, (g_pl_bad != "" ? cDown : cWarn), 8, ANCHOR_LEFT_UPPER, true);
+      }
+      else
+         Lbl("trvio", StringFormat("R/R 1:%.2f | Spr %d", g_pl_rr, (int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD)),
+             10, yc + 112, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
    }
 
-   //--- کارت پوزیشن‌های باز
+   //--- کارت پوزیشن‌های باز (ذخیره ticket واقعی هر ردیف — حذف race شرطی ATL-17)
    y = ys2;
    Rect("sec2", 4, y, W - 8, secH, COL_CARD, COL_CARD);
    y += 4;
@@ -2467,7 +2608,7 @@ void DrawTrade()
    Rect("tph_nb", 112, y + 2, 22, 17, COL_BTN2, COL_BTN2);
    Lbl("tph_n", IntegerToString(total), 123, y + 10, COL_TXT, 8, ANCHOR_CENTER, true);
    y += 22;
-   if(g_sel == 0 || !PositionSelectByTicket(g_sel)) { g_sel = total > 0 ? PositionGetTicket(0) : 0; }
+   if(g_sel != 0 && !PositionSelectByTicket(g_sel)) g_sel = 0;
    double sumP = 0;
    for(int i = 0; i < total; i++)
    {
@@ -2476,25 +2617,35 @@ void DrawTrade()
       sumP += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
    }
    double bal = MathMax(AccountInfoDouble(ACCOUNT_BALANCE), 1.0);
+   for(int r = 0; r < 3; r++) g_rowTickets[r] = 0;
    for(int r = 0; r < rows; r++)
    {
-      ulong t = TicketAtRow(r);
+      ulong t = TicketAtRow(startIdx + r);
       if(t == 0 || !PositionSelectByTicket(t)) continue;
+      g_rowTickets[r] = t;
       string rid = IntegerToString(r);
       bool sel = (t == g_sel);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double pr = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      string symS = PositionGetString(POSITION_SYMBOL);
+      if(StringLen(symS) > 7) symS = StringSubstr(symS, 0, 7);
       Btn("pr_" + rid, "", 8, y, W - 16, 22, sel ? Mix(COL_CARD2, COL_BTN, 0.35) : COL_CARD2);
-      Lbl("pr_" + rid + "_a", PositionGetString(POSITION_SYMBOL), 14, y + 5, COL_TXT, 8, ANCHOR_LEFT_UPPER, true);
-      Lbl("pr_" + rid + "_b", buy ? "B" : "S", 72, y + 5, buy ? cUp : cDown, 8, ANCHOR_LEFT_UPPER, true);
-      Lbl("pr_" + rid + "_c", DoubleToString(PositionGetDouble(POSITION_VOLUME), LotDigits()), 84, y + 6, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
-      Lbl("pr_" + rid + "_d", (pr >= 0 ? "+" : "") + DoubleToString(pr, 2), 116, y + 5, pr >= 0 ? cUp : cDown, 8, ANCHOR_LEFT_UPPER, true);
-      Lbl("pr_" + rid + "_e", StringFormat("%s%.2f%%", pr >= 0 ? "+" : "", pr / bal * 100.0), 160, y + 6, COL_MUTED, 8, ANCHOR_LEFT_UPPER);
-      if(TrOn(t)) Lbl("pr_" + rid + "_f", "TR", 200, y + 6, cInfo, 8, ANCHOR_LEFT_UPPER, true);
+      Lbl("pr_" + rid + "_a", symS, 12, y + 5, COL_TXT, 7, ANCHOR_LEFT_UPPER, true);
+      Lbl("pr_" + rid + "_b", buy ? "B" : "S", 62, y + 5, buy ? cUp : cDown, 7, ANCHOR_LEFT_UPPER, true);
+      Lbl("pr_" + rid + "_c", DoubleToString(PositionGetDouble(POSITION_VOLUME), LotDigits()), 74, y + 5, COL_MUTED, 7, ANCHOR_LEFT_UPPER);
+      Lbl("pr_" + rid + "_d", (pr >= 0 ? "+" : "") + DoubleToString(pr, 1), 116, y + 5, pr >= 0 ? cUp : cDown, 7, ANCHOR_LEFT_UPPER, true);
+      Lbl("pr_" + rid + "_e", StringFormat("%s%.1f%%", pr >= 0 ? "+" : "", pr / bal * 100.0), 166, y + 5, COL_MUTED, 7, ANCHOR_LEFT_UPPER);
+      if(TrOn(t)) Lbl("pr_" + rid + "_f", "T", 208, y + 5, cInfo, 7, ANCHOR_LEFT_UPPER, true);
       Btn("px_" + rid, "x", W - 8 - 20, y + 2, 18, 18, COL_BTN2, "Close position", COL_TXT);
       y += 24;
    }
-   if(total > rows){ Lbl("pmore", "+" + IntegerToString(total - rows) + " more", W - 12, y, COL_MUTED, 8, ANCHOR_RIGHT_UPPER); y += 12; }
+   if(total > 3)
+   {
+      Btn("pg_prev", "<", 10, y, 24, 15, COL_BTN2, "Prev", COL_TXT);
+      Lbl("pmore", IntegerToString(g_posPage + 1) + "/" + IntegerToString(maxPage + 1), W / 2, y + 7, COL_MUTED, 7, ANCHOR_CENTER);
+      Btn("pg_next", ">", W - 34, y, 24, 15, COL_BTN2, "Next", COL_TXT);
+      y += 18;
+   }
 
    //--- دکمه‌های عملیات روی پوزیشن انتخابی
    if(total > 0)
@@ -2510,12 +2661,16 @@ void DrawTrade()
 
    //--- Total Profit
    color pc = sumP >= 0 ? cUp : cDown;
-   Lbl("tpr_l", "Total Profit", 14, y + 6, COL_TXT, 9, ANCHOR_LEFT_UPPER, true);
-   Rect("tpr_b", 96, y + 3, W - 108, 20, g_light ? Tint(pc) : C'19,26,40', g_light ? pc : C'30,40,53');
-   Lbl("tpr_v", StringFormat("%s%.2f %s  (%s%.2f %%)", sumP >= 0 ? "+" : "", sumP, c_cur, sumP >= 0 ? "+" : "", sumP / bal * 100.0),
-       96 + (W - 108) / 2, y + 13, pc, 8, ANCHOR_CENTER, true);
+   Lbl("tpr_l", "Total", 14, y + 6, COL_TXT, 8, ANCHOR_LEFT_UPPER, true);
+   Rect("tpr_b", 58, y + 3, W - 70, 20, g_light ? Tint(pc) : C'19,26,40', g_light ? pc : C'30,40,53');
+   Lbl("tpr_v", StringFormat("%s%.2f %s (%s%.2f%%)", sumP >= 0 ? "+" : "", sumP, c_cur, sumP >= 0 ? "+" : "", sumP / bal * 100.0),
+       58 + (W - 70) / 2, y + 13, pc, 8, ANCHOR_CENTER, true);
    y = ys2 + secH + 4;
-   if(g_msg != "") Lbl("trmsg", g_msg, W - 10, y, cWarn, 8, ANCHOR_RIGHT_UPPER, true);
+   if(g_msg != "")
+   {
+      string mt = (StringLen(g_msg) > 38) ? (StringSubstr(g_msg, 0, 35) + "...") : g_msg;
+      Lbl("trmsg", mt, W - 10, y, cWarn, 8, ANCHOR_RIGHT_UPPER, true);
+   }
    g_yoff = 0; g_bfs = 9;
    ChartRedraw();
 }
@@ -2753,7 +2908,13 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       else if(g_page == 2)
       {
          string vio = g_pl_bad != "" ? g_pl_bad : g_pl_rule;
-         long sig = (long)PositionsTotal() + (g_pl_on ? 100 : 0) + (vio != "" ? 1000 : 0) + (g_msg != "" ? 10000 : 0);
+         // Non-overlapping bit-packed signature; preserve active EditBox focus during typing (ATL-30)
+         long sig = ((long)PositionsTotal() & 0xFFFF)
+                  | ((long)g_posPage << 16)
+                  | ((long)(g_pl_on ? 1 : 0) << 24)
+                  | ((long)(vio != "" ? 1 : 0) << 25)
+                  | ((long)(g_msg != "" ? 1 : 0) << 26)
+                  | ((long)(g_confirmCloseMs > 0 && GetTickCount64() < g_confirmCloseMs ? 1 : 0) << 27);
          if(sig != g_sig){ g_sig = sig; Redraw(); }
          else DrawTrade();
       }
@@ -2826,20 +2987,30 @@ void OnDeinit(const int reason)
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, false);
    ClearUI();
    ObjectsDeleteAll(0, PL);
-   RestoreOriginals();
+   RestoreChartShift();
+   // Restore original chart colors ONLY on actual EA removal, never on TF switch / recompile (ATL-35)
+   if(reason == REASON_REMOVE || reason == REASON_CLOSE || reason == REASON_CHARTCLOSE)
+   {
+      if(g_theme > 0) RestoreOriginals();
+      DeleteOriginals();
+   }
    if(g_atr != INVALID_HANDLE) IndicatorRelease(g_atr);
    ReleaseATRCache();
    ChartRedraw();
 }
-//--- نگه‌داشتن نشانگرهای تاریخچه معاملات متاتریدر پشت پنل
+//--- نگه‌داشتن نشانگرهای تاریخچه معاملات متاتریدر پشت پنل (throttled + dirty-check — ATL-38)
 void SendTradeHistoryToBack()
 {
+   datetime lnow = TimeLocal();
+   if(g_lastBackScan != 0 && lnow - g_lastBackScan < 10) return;
+   g_lastBackScan = lnow;
    int total = ObjectsTotal(0, 0, -1);
    for(int i = 0; i < total; i++)
    {
       string name = ObjectName(0, i, 0, -1);
       if(StringFind(name, "autotrade") != 0) continue;
-      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+      if(ObjectGetInteger(0, name, OBJPROP_BACK) == 0)
+         ObjectSetInteger(0, name, OBJPROP_BACK, true);
    }
 }
 
@@ -2851,6 +3022,13 @@ void OnTimer()
       if(InitAccountState()) Update(true, true);
       return;
    }
+   // Recover from stuck drag if mouse-up happened outside chart window (ATL-34)
+   if((g_drag || g_pl_drag != 0) && g_dragStartMs > 0 && GetTickCount64() - g_dragStartMs > 15000)
+   {
+      g_drag = false; g_pl_drag = 0; g_dragStartMs = 0;
+      ChartSetInteger(0, CHART_MOUSE_SCROLL, true);
+      SaveLayout();
+   }
    Update(false, true);
    SendTradeHistoryToBack();
 }
@@ -2858,6 +3036,7 @@ void OnTrade()
 {
    if(!g_accountReady) return;
    PruneTrailingKeys();
+   g_lastBackScan = 0;
    Update(true, true);
    SendTradeHistoryToBack();
 }
@@ -2890,6 +3069,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          if(mx >= g_px && mx <= g_px + S(PW - 100) && my >= g_py && my <= g_py + S(HDR_H - 3))
          {
             g_drag = true; g_dx = mx - g_px; g_dy = my - g_py;
+            g_dragStartMs = GetTickCount64();
             ChartSetInteger(0, CHART_MOUSE_SCROLL, false);
          }
          else if(g_pl_on && g_pl_drag == 0 && !InPanel(mx, my)) PlanDragStart(mx, my);
@@ -2901,13 +3081,15 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          int nx = mx - g_dx, ny = my - g_dy;
          int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
          int ch = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS);
+         int visH = g_min ? HDR_H : (g_panelH > HDR_H ? g_panelH : HDR_H);
          nx = MathMax(0, MathMin(nx, MathMax(0, cw - S(PW))));
-         ny = MathMax(0, MathMin(ny, MathMax(0, ch - S(HDR_H))));
+         ny = MathMax(0, MathMin(ny, MathMax(0, ch - S(visH))));
          if(nx != g_px || ny != g_py) MovePanel(nx - g_px, ny - g_py);
       }
       else if(!down && g_drag)
       {
          g_drag = false;
+         g_dragStartMs = 0;
          ChartSetInteger(0, CHART_MOUSE_SCROLL, true);
          SaveLayout();
       }
@@ -2916,6 +3098,11 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
    }
    if(id == CHARTEVENT_CHART_CHANGE)
    {
+      if(g_drag || g_pl_drag != 0)
+      {
+         g_drag = false; g_pl_drag = 0; g_dragStartMs = 0;
+         ChartSetInteger(0, CHART_MOUSE_SCROLL, true);
+      }
       int ox = g_px, oy = g_py;
       ClampPanel();
       if(ox != g_px || oy != g_py){ SaveLayout(); Redraw(); }
@@ -2938,13 +3125,21 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
    if(id == CHARTEVENT_OBJECT_CLICK)
    {
       if(StringFind(k, "btn_") == 0 || StringFind(k, "t_") == 0 || StringFind(k, "tr_") == 0 ||
-         StringFind(k, "ac_") == 0 || StringFind(k, "px_") == 0 || StringFind(k, "pr_") == 0 || StringFind(k, "mt") == 0)
+         StringFind(k, "ac_") == 0 || StringFind(k, "px_") == 0 || StringFind(k, "pr_") == 0 ||
+         StringFind(k, "mt") == 0 || StringFind(k, "pg_") == 0)
          ObjectSetInteger(0, sp, OBJPROP_STATE, false);
 
       if(k == "btn_close")
       {
-         if(MessageBox("با بستن پنل، اکسپرت از چارت حذف می‌شود و قوانین پراپ دیگر اعمال نمی‌شود. ادامه می‌دهی؟", "ATLAS", MB_YESNO | MB_ICONWARNING) == IDYES)
+         // Non-blocking two-step in-panel confirmation (replaces modal MessageBox — Q11)
+         if(g_confirmCloseMs > 0 && GetTickCount64() < g_confirmCloseMs)
             ExpertRemove();
+         else
+         {
+            g_confirmCloseMs = GetTickCount64() + 5000;
+            Msg("برای حذف اکسپرت، دوباره روی × کلیک کن");
+            Redraw();
+         }
       }
       else if(k == "btn_min"){ g_min = !g_min; ClampPanel(); SaveLayout(); Redraw(); }
       else if(k == "btn_scale")
@@ -2952,34 +3147,45 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          g_scale = (g_scale < 0.95) ? 1.0 : ((g_scale < 1.05) ? 1.15 : 0.9);
          ClampPanel(); SaveLayout(); Redraw();
       }
-      else if(StringFind(k, "th") == 0)
+      else if(StringLen(k) == 3 && StringFind(k, "th") == 0)
       {
          int tix = (int)StringToInteger(StringSubstr(k, 2));
          if(tix >= 0 && tix < 6){ g_theme = tix; CGVSet("theme", tix); SetPanelPalette(); ApplyChart(); Redraw(); }
       }
-      else if(k == "btn_set"){ g_page = 1; Redraw(); }
-      else if(k == "btn_back"){ g_page = 0; Redraw(); }
+      else if(k == "btn_back"){ g_page = 0; ClampPanel(); Redraw(); }
       else if(StringFind(k, "btn_tab") == 0)
       {
          g_tab = (int)MathMax(0, MathMin(4, StringToInteger(StringSubstr(k, 7))));
          Redraw();
       }
       else if(k == "float_toggle")
-       {
-          if(!s_floatEnabled && s_mfloat <= 0)
-             Msg("برای فعال‌سازی، درصد ریسک شناور را در تنظیمات ریسک وارد کن.");
-          else
-          {
-             s_floatEnabled = !s_floatEnabled;
-             SaveSettings();
-             Msg(s_floatEnabled ? "قانون ریسک شناور فعال شد." : "قانون ریسک شناور غیرفعال شد.");
-          }
-          Redraw();
-       }
-       else if(k == "btn_reset")
       {
-         if(MessageBox("چالش جدید شروع شود؟ همه آمارها ریست می‌شود و بالانس فعلی مبنای چالش می‌شود.", "ATLAS", MB_YESNO | MB_ICONQUESTION) == IDYES)
-         { ResetChallenge(); Update(); Redraw(); }
+         if(!s_floatEnabled && s_mfloat <= 0)
+            Msg("برای فعال‌سازی، درصد ریسک شناور را در تنظیمات وارد کن");
+         else
+         {
+            s_floatEnabled = !s_floatEnabled;
+            SaveSettings();
+            Msg(s_floatEnabled ? "هشدار ریسک شناور فعال شد" : "هشدار ریسک شناور غیرفعال شد");
+         }
+         Redraw();
+      }
+      else if(k == "btn_reset")
+      {
+         // Non-blocking two-step in-panel confirmation (replaces modal MessageBox — Q11)
+         if(g_confirmResetMs > 0 && GetTickCount64() < g_confirmResetMs)
+         {
+            g_confirmResetMs = 0;
+            ResetChallenge();
+            Update(true, true);
+            Redraw();
+         }
+         else
+         {
+            g_confirmResetMs = GetTickCount64() + 5000;
+            Msg("برای شروع چالش جدید، دوباره کلیک کن");
+            Redraw();
+         }
       }
       else if(k == "btn_def")
       {
@@ -2994,7 +3200,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          Update(true, true);
          Redraw();
       }
-      else if(StringFind(k, "mt") == 0)
+      else if(StringLen(k) == 3 && StringFind(k, "mt") == 0)
       {
          int mi = (int)StringToInteger(StringSubstr(k, 2));
          g_page = (mi == 0) ? 2 : ((mi == 1) ? 0 : 1);
@@ -3003,6 +3209,8 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          ClampPanel(); SaveLayout();
          Redraw();
       }
+      else if(k == "pg_prev"){ if(g_posPage > 0) g_posPage--; Redraw(); }
+      else if(k == "pg_next"){ g_posPage++; Redraw(); }
       else if(k == "tr_minus"){ StepValue(-1); Redraw(); }
       else if(k == "tr_plus"){ StepValue(1); Redraw(); }
       else if(k == "tr_mode")
@@ -3023,16 +3231,18 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          else PlaceOrder();
          Update(); Redraw();
       }
-      else if(StringFind(k, "pr_") == 0)
+      else if(StringLen(k) == 4 && StringFind(k, "pr_") == 0)
       {
-         ulong tk = TicketAtRow((int)StringToInteger(StringSubstr(k, 3, 1)));
-         if(tk != 0) g_sel = tk;
+         int rowIdx = (int)StringToInteger(StringSubstr(k, 3, 1));
+         if(rowIdx >= 0 && rowIdx < 3 && g_rowTickets[rowIdx] != 0)
+            g_sel = g_rowTickets[rowIdx];
          Redraw();
       }
-      else if(StringFind(k, "px_") == 0)
+      else if(StringLen(k) == 4 && StringFind(k, "px_") == 0)
       {
-         ulong tk = TicketAtRow((int)StringToInteger(StringSubstr(k, 3, 1)));
-         if(tk != 0) ActClose(tk);
+         int rowIdx = (int)StringToInteger(StringSubstr(k, 3, 1));
+         if(rowIdx >= 0 && rowIdx < 3 && g_rowTickets[rowIdx] != 0)
+            ActClose(g_rowTickets[rowIdx]);
          Update(); Redraw();
       }
       else if(k == "ac_part"){ ActPartial(); Update(); Redraw(); }
