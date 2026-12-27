@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
-//|  ATLAS.mq5  v6.43 -  شبیه ساز قوانین پراپ فرم با پنل فارسی   |
+//|  ATLAS.mq5  v6.50 -  شبیه ساز و پایشگر قوانین پراپ با پنل فارسی |
 //|  پنل شناور، تم‌های TradingView، مدیریت سرمایه و پلن معامله روی چارت |
 //+------------------------------------------------------------------+
 #property copyright "ATLAS"
 #property link      "https://chartmasters.top"
-#property version   "6.43"
-#property description "شبیه ساز قوانین پراپ: زیان روزانه، افت کل، تارگت، روز معاملاتی، ریسک شناور"
+#property version   "6.50"
+#property description "پایشگر قوانین پراپ (فقط هشدار، بدون بستن خودکار یا قفل دسترسی)"
 
 #include <Trade\Trade.mqh>
 CTrade trade;
@@ -22,11 +22,14 @@ input int    InpResetHour        = 0;       // ساعت ریست روز (وقت 
 input bool   InpDailyFromHigher  = true;    // مبنای روز = بیشتر از بالانس و اکوییتی
 input double InpMaxFloatRiskPct  = 0;       // حداکثر ریسک شناور %  (0 = خاموش)
 input double InpMaxTradeRiskPct  = 0;       // حداکثر ریسک هر معامله %  (0 = خاموش)
-input bool   InpAutoClose        = true;    // بستن خودکار پس از نقض قانون
-input bool   InpUnblockNextDay   = true;    // رفع مسدودی زیان روزانه در روز بعد
-input bool   InpStopOnPass       = true;    // توقف معامله پس از موفقیت
+input bool   InpAutoClose        = false;   // (غیرفعال - اطلس فقط هشدار می‌دهد و معامله‌ای نمی‌بندد)
+input bool   InpUnblockNextDay   = true;    // پاک‌کردن هشدار نقض روزانه در روز بعد
+input bool   InpStopOnPass       = true;    // نگه‌داشتن نشان قبولی پس از رسیدن به تارگت (فقط هشدار)
 input double InpWarnPct          = 70.0;    // هشدار در این درصد از حد مجاز
 input bool   InpAlerts           = true;    // هشدار Alert
+input double InpCommPerLot       = 0.0;     // کمیسیون تخمینی رفت‌وبرگشت به ازای هر لات (اختیاری)
+input int    InpSlippage         = 30;      // حداکثر اسلیپیج سفارش‌ها (پوینت)
+input bool   InpApplyInputsOnAttach = false; // اعمال اجباری ورودی‌ها روی تنظیمات ذخیره‌شده پنل
 input long   InpMagic            = 5150150; // مجیک نامبر معاملات پنل
 
 //--- تنظیمات زنده (قابل ویرایش از پنل)
@@ -41,13 +44,13 @@ string NLBL[16] = {"سرمایه اولیه (بالانس شروع چالش)","�
                    "حداقل روز معاملاتی","مهلت چالش به روز (0=نامحدود)","ساعت ریست روز (وقت سرور)",
                    "هشدار در % از حد مجاز","حداکثر ریسک شناور % (0=خاموش)","حداکثر ریسک هر معامله % (0=خاموش)",
                    "ریسک هر معامله %","حجم ثابت (Lot)","نسبت R/R پیش‌فرض","فاصله SL پیش‌فرض (× ATR)","درصد بستن بخشی (دکمه %)","روز سپری‌شده از شروع چالش"};
-double NMIN[16] = {1,0,0,0,0,0,0,1,0,0, 0.01,0.01,0.5,0.2,1,0};
+double NMIN[16] = {1,0,0,0,0,0,0,1,0,0, 0.01,0.0001,0.5,0.2,1,0};
 double NMAX[16] = {1e9,100,100,1000,365,3650,23,99,100,100, 100,1000,20,10,100,3650};
 bool   NINT[16] = {false,false,false,false,true,true,true,false,false,false, false,false,false,false,true,true};
 
 string BKEY[10] = {"trail","higher","auto","unblock","stop","alerts","grid","tv","rmode","rbase"};
-string BLBL[10] = {"افت کل شناور (Trailing)","مبنای روز: بیشتر از بالانس و اکوییتی","بستن خودکار پس از نقض",
-                   "رفع مسدودی روزانه در روز بعد","توقف معامله پس از موفقیت","هشدار صوتی (Alert)",
+string BLBL[10] = {"افت کل شناور (Trailing)","مبنای روز: بیشتر از بالانس و اکوییتی","حالت پایش (بدون بستن خودکار)",
+                   "پاک‌کردن هشدار روزانه فردا","نشان قبولی پس از تارگت (فقط هشدار)","هشدار صوتی (Alert)",
                    "نمایش گرید چارت","سبک TradingView (بدون خط Ask)",
                    "حجم بر اساس ریسک درصدی (خاموش = لات ثابت)","مبنای ریسک: سرمایه چالش (خاموش = بالانس)"};
 
@@ -68,8 +71,15 @@ double GVGet(string n, double def);
 void   GVSet(string n, double v);
 double SGVGet(string n, double def);
 void   SGVSet(string n, double v);
+double CGVGet(string n, double def);
+void   CGVSet(string n, double v);
 string AccountScope();
+string ToBase36(ulong v);
+int    AccountDigits();
+bool   IsFloatRiskActive();
 void   SetFillingFor(string sym);
+void   PruneTrailingKeys();
+bool   ParseStrictDouble(string raw, double &out);
 
 ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGROUND, CHART_COLOR_GRID,
    CHART_COLOR_CHART_UP, CHART_COLOR_CHART_DOWN, CHART_COLOR_CHART_LINE, CHART_COLOR_CANDLE_BULL,
@@ -78,13 +88,22 @@ ENUM_CHART_PROPERTY_INTEGER CP[13] = {CHART_COLOR_BACKGROUND, CHART_COLOR_FOREGR
 ENUM_CHART_PROPERTY_INTEGER OP[4] = {CHART_SHOW_GRID, CHART_SHOW_ASK_LINE, CHART_SHOW_PERIOD_SEP, CHART_MODE};
 
 //--- وضعیت چالش
-string   P, PS;
+string   P, PS, PC;       // P: تنظیمات مشترک حساب، PS: وضعیت چالش، PC: تنظیمات ظاهری چارت
+bool     g_accountReady = false;
 double   g_dayRef, g_peak, g_startBalance;
 datetime g_start, g_dayKey;
-int      g_blocked = 0;   // 0 آزاد، 1 زیان روزانه، 2 افت کل، 3 موفق، 4 اتمام مهلت
+int      g_blocked = 0;   // 0 آزاد، 1 هشدار نقض روزانه، 2 هشدار نقض افت کل، 3 موفق، 4 پایان مهلت
+bool     g_passed = false;
+bool     g_dayRefEst = false;      // true وقتی مرجع روزانه به‌صورت تخمینی بازسازی شده
+bool     g_peakEst = false;        // true وقتی پیک تاریخی تخمینی است
+bool     g_cashflowWarn = false;   // هشدار واریز/برداشت/کردیت حین چالش
+double   g_lastCashflowToday = 0;
+datetime g_lastPersistTouch = 0;
+datetime g_lastDayStatsTime = 0;
 int      g_page = 0;      // 0 پنل اصلی، 1 تنظیمات
 int      g_tab  = 0;      // تب تنظیمات
 bool     g_warnDaily = false, g_warnTotal = false, g_warnRisk = false;
+bool     g_warnCalcErr = false, g_historyError = false;
 
 //--- وضعیت ظاهر پنل
 int      g_px = 20, g_py = 24;       // گوشه بالا چپ پنل (پیکسل)
@@ -111,9 +130,9 @@ int      g_atr = INVALID_HANDLE;
 ulong    g_sel = 0;
 
 //--- مقادیر محاسبه‌شده
-double c_bal, c_eq, c_dailyLimit, c_dailyLoss, c_dailyLeft, c_floor, c_ddUsed, c_ddLimit, c_ddRatio;
+double c_bal, c_eq, c_credit, c_dailyLimit, c_dailyLoss, c_dailyLeft, c_floor, c_ddUsed, c_ddLimit, c_ddRatio;
 double c_target, c_profit, c_pRatio, c_totalRisk, c_slPnl;
-int    c_noSL, c_tdays, c_elapsed;
+int    c_noSL, c_riskErr, c_tdays, c_elapsed;
 string c_cur;
 
 const int    PWM    = 380;     // عرض پنل وضعیت و تنظیمات
@@ -196,20 +215,27 @@ void SetPanelPalette()
 //--- ذخیره رنگ‌های اولیه چارت (فقط یک بار، قبل از اولین تغییر)
 void SaveOriginals()
 {
-   if(GlobalVariableCheck(P + "oc_saved")) return;
-   for(int i = 0; i < 13; i++) GVSet("oc_" + IntegerToString(i), (double)ChartGetInteger(0, CP[i]));
-   for(int i = 0; i < 4; i++)  GVSet("oo_" + IntegerToString(i), (double)ChartGetInteger(0, OP[i]));
-   GVSet("oc_saved", 1);
+   if(PC == "" || GlobalVariableCheck(PC + "oc_s")) return;
+   for(int i = 0; i < 13; i++) CGVSet("oc" + IntegerToString(i), (double)ChartGetInteger(0, CP[i]));
+   for(int i = 0; i < 4; i++)  CGVSet("oo" + IntegerToString(i), (double)ChartGetInteger(0, OP[i]));
+   CGVSet("oc_s", 1);
+}
+void DeleteOriginals()
+{
+   if(PC == "") return;
+   for(int i = 0; i < 13; i++) GlobalVariableDel(PC + "oc" + IntegerToString(i));
+   for(int i = 0; i < 4; i++)  GlobalVariableDel(PC + "oo" + IntegerToString(i));
+   GlobalVariableDel(PC + "oc_s");
 }
 void RestoreOptions()
 {
-   if(!GlobalVariableCheck(P + "oc_saved")) return;
-   for(int i = 0; i < 4; i++) ChartSetInteger(0, OP[i], (long)GVGet("oo_" + IntegerToString(i), 0));
+   if(PC == "" || !GlobalVariableCheck(PC + "oc_s")) return;
+   for(int i = 0; i < 4; i++) ChartSetInteger(0, OP[i], (long)CGVGet("oo" + IntegerToString(i), 0));
 }
 void RestoreOriginals()
 {
-   if(!GlobalVariableCheck(P + "oc_saved")) return;
-   for(int i = 0; i < 13; i++) ChartSetInteger(0, CP[i], (long)GVGet("oc_" + IntegerToString(i), 0));
+   if(PC == "" || !GlobalVariableCheck(PC + "oc_s")) return;
+   for(int i = 0; i < 13; i++) ChartSetInteger(0, CP[i], (long)CGVGet("oc" + IntegerToString(i), 0));
    RestoreOptions();
 }
 
@@ -242,9 +268,9 @@ void ApplyChart()
    }
    else
    {
-      ChartSetInteger(0, CHART_SHOW_ASK_LINE,   (long)GVGet("oo_1", 0));
-      ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, (long)GVGet("oo_2", 0));
-      ChartSetInteger(0, CHART_MODE,            (long)GVGet("oo_3", CHART_CANDLES));
+      ChartSetInteger(0, CHART_SHOW_ASK_LINE,   (long)CGVGet("oo1", 0));
+      ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, (long)CGVGet("oo2", 0));
+      ChartSetInteger(0, CHART_MODE,            (long)CGVGet("oo3", CHART_CANDLES));
    }
    ChartRedraw();
 }
@@ -258,22 +284,87 @@ int SF(int sz){ return (int)MathMax(7.0, MathRound(sz * g_scale)); }
 //+------------------------------------------------------------------+
 //| ذخیره و بازیابی                                                  |
 //+------------------------------------------------------------------+
-double GVGet(string n, double def){ return GlobalVariableCheck(P+n) ? GlobalVariableGet(P+n) : def; }
-void   GVSet(string n, double v){ GlobalVariableSet(P+n, v); }
+string ToBase36(ulong v)
+{
+   if(v == 0) return "0";
+   string chars = "0123456789abcdefghijklmnopqrstuvwxyz";
+   string out = "";
+   while(v > 0)
+   {
+      int idx = (int)(v % 36);
+      out = StringSubstr(chars, idx, 1) + out;
+      v /= 36;
+   }
+   return out;
+}
+
+double SafeGVGet(string fullKey, double def)
+{
+   if(fullKey == "" || StringLen(fullKey) > 63) return def;
+   return GlobalVariableCheck(fullKey) ? GlobalVariableGet(fullKey) : def;
+}
+bool SafeGVSet(string fullKey, double v)
+{
+   if(fullKey == "" || StringLen(fullKey) > 63)
+   {
+      Print("ATLAS: GV key exceeds 63 chars or empty: ", StringLen(fullKey));
+      return false;
+   }
+   if(!MathIsValidNumber(v)) return false;
+   if(GlobalVariableSet(fullKey, v) == 0)
+   {
+      Print("ATLAS: failed to save GV ", fullKey, " err=", GetLastError());
+      return false;
+   }
+   return true;
+}
+
+double GVGet(string n, double def){ return (P == "") ? def : SafeGVGet(P + n, def); }
+void   GVSet(string n, double v){ if(P != "") SafeGVSet(P + n, v); }
 
 // State is isolated by both broker company and server, not just account login.
-double SGVGet(string n, double def){ return GlobalVariableCheck(PS+n) ? GlobalVariableGet(PS+n) : def; }
-void   SGVSet(string n, double v){ GlobalVariableSet(PS+n, v); }
+double SGVGet(string n, double def){ return (PS == "") ? def : SafeGVGet(PS + n, def); }
+void   SGVSet(string n, double v){ if(PS != "") SafeGVSet(PS + n, v); }
 
+// Chart-local UI state (panel position, scale, minimize, theme, original chart colors).
+double CGVGet(string n, double def){ return (PC == "") ? def : SafeGVGet(PC + n, def); }
+void   CGVSet(string n, double v){ if(PC != "") SafeGVSet(PC + n, v); }
+
+// 64-bit FNV-1a encoded in compact base36 so every GV key stays well within MT5's 63-char limit.
 string AccountScope()
+{
+   string identity = AccountInfoString(ACCOUNT_COMPANY) + "|" + AccountInfoString(ACCOUNT_SERVER);
+   ulong hash = 14695981039346656037;
+   for(int i = 0; i < StringLen(identity); i++)
+      hash = (hash ^ (ulong)StringGetCharacter(identity, i)) * 1099511628211;
+   return ToBase36(hash);
+}
+
+int AccountDigits()
+{
+   string cur = AccountInfoString(ACCOUNT_CURRENCY);
+   if(cur == "BTC" || cur == "ETH") return 6;
+   if(cur == "JPY" || cur == "KRW" || cur == "HUF") return 0;
+   return 2;
+}
+
+double RiskTolerance(double lim)
+{
+   return MathMax(lim * 0.001, MathPow(10.0, -AccountDigits()));
+}
+
+bool IsFloatRiskActive()
+{
+   return (s_floatEnabled && s_mfloat > 0);
+}
+
+string LegacyAccountScope()
 {
    string server = AccountInfoString(ACCOUNT_SERVER);
    string identity = AccountInfoString(ACCOUNT_COMPANY) + "|" + server;
    ulong hash = 0;
    for(int i = 0; i < StringLen(identity); i++)
       hash = (hash * 131 + (ulong)StringGetCharacter(identity, i)) % 2147483647;
-
-   // Keep the readable part short; the hash distinguishes servers with similar names.
    string readable = "";
    for(int i = 0; i < StringLen(server) && StringLen(readable) < 12; i++)
    {
@@ -322,15 +413,25 @@ void BoolSet(int i, bool v)
               case 8: s_rmode=v; break;    case 9: s_rbase=v; break; }
 }
 
+double ClampSetting(int i, double v)
+{
+   if(!MathIsValidNumber(v)) return NumGet(i);
+   v = MathMax(NMIN[i], MathMin(NMAX[i], v));
+   if(NINT[i]) v = MathRound(v);
+   return v;
+}
+
 void LoadDefaults()
 {
    s_account=InpAccountSize; s_daily=InpDailyLossPct; s_max=InpMaxLossPct; s_target=InpProfitTargetPct;
    s_mindays=InpMinTradingDays; s_maxdays=InpMaxDays; s_reset=InpResetHour; s_warn=InpWarnPct;
    s_mfloat=InpMaxFloatRiskPct; s_mtrade=InpMaxTradeRiskPct;
-   s_trailing=InpTrailing; s_higher=InpDailyFromHigher; s_auto=InpAutoClose;
+   s_trailing=InpTrailing; s_higher=InpDailyFromHigher; s_auto=false; // Monitor-only: never auto-closes
    s_unblock=InpUnblockNextDay; s_stop=InpStopOnPass; s_alerts=InpAlerts;
-   s_grid=true; s_tv=true; s_floatEnabled=(InpMaxFloatRiskPct > 0);
+   s_grid=true; s_tv=true;
    s_riskpct=1.0; s_lot=0.10; s_rr=2.0; s_atrm=1.0; s_part=10; s_rmode=true; s_rbase=false;
+   for(int i=0;i<15;i++) NumSet(i, ClampSetting(i, NumGet(i)));
+   s_floatEnabled = (s_mfloat > 0);
 }
 void SaveSettings()
 {
@@ -342,77 +443,190 @@ void SaveSettings()
 void LoadSettings()
 {
    LoadDefaults();
-   if(!GlobalVariableCheck(P+"s_inited")){ SaveSettings(); return; }
-   for(int i=0;i<15;i++) NumSet(i, GVGet("s_"+NKEY[i], NumGet(i)));
+   if(InpApplyInputsOnAttach || !GlobalVariableCheck(P+"s_inited"))
+   {
+      SaveSettings();
+      return;
+   }
+   for(int i=0;i<15;i++)
+   {
+      double raw = GVGet("s_"+NKEY[i], NumGet(i));
+      NumSet(i, ClampSetting(i, raw));
+   }
    for(int i=0;i<10;i++) BoolSet(i, GVGet("s_"+BKEY[i], BoolGet(i) ? 1 : 0) > 0.5);
-   s_floatEnabled = GVGet("s_floatEnabled", s_mfloat > 0 ? 1 : 0) > 0.5;
+   s_auto = false; // Golden principle: monitor & warn only, never auto-close
+   s_floatEnabled = (GVGet("s_floatEnabled", s_mfloat > 0 ? 1 : 0) > 0.5) && (s_mfloat > 0);
 }
 
 void SaveState()
 {
-   SGVSet("start", (double)g_start); SGVSet("startBalance", g_startBalance);
+   SGVSet("start", (double)g_start);
+   SGVSet("startBal", g_startBalance);
    SGVSet("dayKey", (double)g_dayKey);
-   SGVSet("dayRef", g_dayRef); SGVSet("peak", g_peak); SGVSet("blocked", g_blocked);
+   SGVSet("dayRef", g_dayRef);
+   SGVSet("dayRefEst", g_dayRefEst ? 1 : 0);
+   SGVSet("peak", g_peak);
+   SGVSet("peakEst", g_peakEst ? 1 : 0);
+   SGVSet("blocked", g_blocked);
+   SGVSet("passed", g_passed ? 1 : 0);
+   SGVSet("wD", g_warnDaily ? 1 : 0);
+   SGVSet("wT", g_warnTotal ? 1 : 0);
+   SGVSet("wR", g_warnRisk ? 1 : 0);
+   SGVSet("cfW", g_cashflowWarn ? 1 : 0);
 }
 void LoadState()
 {
-   g_start   = (datetime)SGVGet("start", (double)TimeCurrent());
-   // سرمایه شروع فقط یک بار ثبت می‌شود و با تغییر بالانس جاری عوض نمی‌شود.
-   if(GlobalVariableCheck(PS+"startBalance"))
-      g_startBalance = SGVGet("startBalance", AccountInfoDouble(ACCOUNT_BALANCE));
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   double eq  = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_start = (datetime)SGVGet("start", (double)TimeCurrent());
+   if(g_start <= 0) g_start = TimeCurrent();
+
+   if(GlobalVariableCheck(PS+"startBal"))
+      g_startBalance = SGVGet("startBal", bal);
+   else if(GlobalVariableCheck(PS+"startBalance"))
+   {
+      g_startBalance = SGVGet("startBalance", bal);
+      SGVSet("startBal", g_startBalance);
+   }
    else
    {
-      g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE); // سازگاری با نسخه‌های قدیمی
-      SGVSet("startBalance", g_startBalance);
+      // Legacy fallback: try reconstructing balance at g_start from deal history (ATL-47).
+      double recon = bal;
+      if(HistorySelect(g_start, TimeTradeServer() + 86400))
+      {
+         double sum = 0;
+         for(int i = 0; i < HistoryDealsTotal(); i++)
+         {
+            ulong t = HistoryDealGetTicket(i);
+            if(t == 0) continue;
+            long dt = HistoryDealGetInteger(t, DEAL_TYPE);
+            if(dt == DEAL_TYPE_CREDIT) continue;
+            sum += HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION)
+                 + HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
+         }
+         recon = bal - sum;
+      }
+      g_startBalance = (recon > 0) ? recon : bal;
+      SGVSet("startBal", g_startBalance);
    }
+   if(!MathIsValidNumber(g_startBalance) || g_startBalance <= 0) g_startBalance = MathMax(bal, 0.0);
    s_account = g_startBalance;
-   g_dayKey  = (datetime)SGVGet("dayKey", 0);
-   g_dayRef  = SGVGet("dayRef", AccountInfoDouble(ACCOUNT_BALANCE));
-   g_peak    = SGVGet("peak", AccountInfoDouble(ACCOUNT_EQUITY));
-   g_blocked = (int)SGVGet("blocked", 0);
+
+   g_dayKey    = (datetime)SGVGet("dayKey", 0);
+   g_dayRef    = SGVGet("dayRef", bal);
+   if(!MathIsValidNumber(g_dayRef) || g_dayRef <= 0) g_dayRef = bal;
+   g_dayRefEst = SGVGet("dayRefEst", 0) > 0.5;
+   g_peak      = SGVGet("peak", MathMax(bal, eq));
+   if(!MathIsValidNumber(g_peak) || g_peak <= 0) g_peak = MathMax(bal, eq);
+   g_peakEst   = SGVGet("peakEst", 0) > 0.5;
+   g_blocked   = (int)SGVGet("blocked", 0);
+   if(g_blocked < 0 || g_blocked > 4) g_blocked = 0;
+   g_passed    = (SGVGet("passed", (g_blocked == 3) ? 1 : 0) > 0.5);
+   g_warnDaily = SGVGet("wD", 0) > 0.5;
+   g_warnTotal = SGVGet("wT", 0) > 0.5;
+   g_warnRisk  = SGVGet("wR", 0) > 0.5;
+   g_cashflowWarn = SGVGet("cfW", 0) > 0.5;
 }
 void ResetChallenge()
 {
-   g_start = TimeCurrent();
-   // در شروع/ریست چالش، بالانس واقعی حساب مبنای تمام محاسبات می‌شود.
-   g_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
+   datetime now = TimeTradeServer();
+   if(now <= 0) now = TimeCurrent();
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   double eq  = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_start = now;
+   g_startBalance = bal;
    s_account = g_startBalance;
-   g_dayKey = 0; g_fresh = true;
-   g_peak = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_dayKey = 0;
+   g_dayRef = s_higher ? MathMax(bal, eq) : bal;
+   g_dayRefEst = false;
+   g_fresh = true;
+   // Peak must never start below balance when entering with a floating loss (ATL-20).
+   g_peak = MathMax(bal, eq);
+   g_peakEst = false;
    g_blocked = 0;
-   g_warnDaily = g_warnTotal = g_warnRisk = false;
+   g_passed = false;
+   g_warnDaily = g_warnTotal = g_warnRisk = g_warnCalcErr = g_cashflowWarn = false;
+   g_lastCashflowToday = 0;
+   g_lastDayStatsTime = 0;
+   SGVSet("dayEq", MathMax(bal, eq));
+   SGVSet("dayEqKey", 0);
    SaveState();
 }
 
-//--- موقعیت، مینیمایز و اندازه پنل
+void TouchPersistentGVs()
+{
+   SaveState();
+   SaveSettings();
+   SaveLayout();
+   CGVSet("theme", g_theme);
+   if(GlobalVariableCheck(PS + "dayEq")) SGVSet("dayEq", SGVGet("dayEq", 0));
+   if(GlobalVariableCheck(PS + "dayEqKey")) SGVSet("dayEqKey", SGVGet("dayEqKey", 0));
+   if(PC != "" && GlobalVariableCheck(PC + "oc_s"))
+   {
+      CGVSet("oc_s", 1);
+      for(int i = 0; i < 13; i++) CGVSet("oc" + IntegerToString(i), CGVGet("oc" + IntegerToString(i), 0));
+      for(int i = 0; i < 4; i++)  CGVSet("oo" + IntegerToString(i), CGVGet("oo" + IntegerToString(i), 0));
+   }
+   // Refresh active trailing distance keys so >28-day swing trades never lose trailing.
+   for(int i = 0; i < PositionsTotal(); i++)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      string k = "tr_" + ToBase36(t);
+      if(GlobalVariableCheck(PS + k)) SGVSet(k, SGVGet(k, 0));
+   }
+   GlobalVariablesFlush();
+}
+
+//--- موقعیت، مینیمایز و اندازه پنل (chart-local PC prefix)
 void ClampPanel()
 {
    int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
    int ch = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS);
+   int visH = g_min ? HDR_H : (g_panelH > HDR_H ? g_panelH : HDR_H);
    if(cw > 0) g_px = MathMax(0, MathMin(g_px, MathMax(0, cw - S(PW))));
-   if(ch > 0) g_py = MathMax(0, MathMin(g_py, MathMax(0, ch - S(HDR_H))));
+   if(ch > 0) g_py = MathMax(0, MathMin(g_py, MathMax(0, ch - S(visH))));
 }
-void SaveLayout(){ GVSet("px", g_px); GVSet("py", g_py); GVSet("min", g_min ? 1 : 0); GVSet("scale", g_scale); }
+void SaveLayout(){ CGVSet("px", g_px); CGVSet("py", g_py); CGVSet("min", g_min ? 1 : 0); CGVSet("scale", g_scale); }
 void LoadLayout()
 {
-   g_scale = GVGet("scale", 1.0);
-   if(g_scale != 0.9 && g_scale != 1.0 && g_scale != 1.15) g_scale = 1.0;
+   g_scale = CGVGet("scale", 1.0);
+   if(MathAbs(g_scale - 0.9) < 0.02) g_scale = 0.9;
+   else if(MathAbs(g_scale - 1.15) < 0.02) g_scale = 1.15;
+   else g_scale = 1.0;
    int cw = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS);
    if(cw <= 0) cw = 900;
-   g_px  = (int)GVGet("px", cw - S(PW) - 16);
-   g_py  = (int)GVGet("py", 24);
-   g_min = GVGet("min", 0) > 0.5;
+   g_px  = (int)CGVGet("px", cw - S(PW) - 16);
+   g_py  = (int)CGVGet("py", 24);
+   g_min = CGVGet("min", 0) > 0.5;
    ClampPanel();
 }
 
 //+------------------------------------------------------------------+
 //| ابزارها                                                          |
 //+------------------------------------------------------------------+
-string Fmt(double v){ return (v == MathFloor(v)) ? IntegerToString((long)v) : DoubleToString(v, 2); }
+string Fmt(double v, int maxDigits = 6)
+{
+   if(!MathIsValidNumber(v)) return "0";
+   if(MathAbs(v - MathRound(v)) < 1e-10) return IntegerToString((long)MathRound(v));
+   string s = DoubleToString(v, maxDigits);
+   int dot = StringFind(s, ".");
+   if(dot >= 0)
+   {
+      int end = StringLen(s) - 1;
+      while(end > dot && StringGetCharacter(s, end) == '0') end--;
+      if(end == dot) end--;
+      s = StringSubstr(s, 0, end + 1);
+   }
+   return s;
+}
 
-// عدد با جداکننده هزارگان
+// عدد با جداکننده هزارگان (بدون خروجی "-0.00")
 string Money(double v, int digits = 2)
 {
+   if(!MathIsValidNumber(v)) v = 0.0;
+   double eps = 0.5 * MathPow(10.0, -digits);
+   if(MathAbs(v) < eps) v = 0.0;
    string s = DoubleToString(MathAbs(v), digits);
    int dot = StringFind(s, ".");
    string ip = (dot >= 0) ? StringSubstr(s, 0, dot) : s;
@@ -428,7 +642,7 @@ string Money(double v, int digits = 2)
    return (v < 0 ? "-" : "") + out + fp;
 }
 
-// تبدیل ارقام فارسی/عربی و جداکننده‌ها به انگلیسی
+// تبدیل ارقام فارسی/عربی، حذف فاصله‌های نامرئی، و تشخیص دقیق هزارگان از اعشار (ATL-01)
 string NormNum(string s)
 {
    string r = "";
@@ -438,107 +652,219 @@ string NormNum(string s)
       ushort c = StringGetCharacter(s, i);
       if(c >= 0x06F0 && c <= 0x06F9)      c = (ushort)('0' + (c - 0x06F0));
       else if(c >= 0x0660 && c <= 0x0669) c = (ushort)('0' + (c - 0x0660));
-      else if(c == 0x066B || c == ',' || c == 0x060C || c == 0x066C) c = '.';
-      if(c == ' ') continue;
+      else if(c == 0x2212)                c = '-';
+      else if(c == 0x066B)                c = '.';   // Arabic decimal separator
+      else if(c == 0x066C)                continue;  // Arabic thousands separator
+      else if(c == ' ' || c == 9 || c == 13 || c == 10 ||
+              c == 0x00A0 || c == 0x200C || c == 0x200E || c == 0x200F)
+         continue;
       r += ShortToString(c);
+   }
+
+   // Handle ASCII ',' and Arabic comma 0x060C carefully:
+   // - If '.' also exists, commas are thousands separators -> strip them.
+   // - If multiple commas exist, all are thousands separators -> strip them.
+   // - If a single comma is followed by 3 digits AND integer part is non-zero (e.g. "10,000"), treat as thousands separator.
+   // - Otherwise treat single comma as decimal separator (e.g. "0,5" or "1,25").
+   int commaCount = 0;
+   int lastComma = -1;
+   bool hasDot = (StringFind(r, ".") >= 0);
+   for(int i = 0; i < StringLen(r); i++)
+   {
+      ushort c = StringGetCharacter(r, i);
+      if(c == ',' || c == 0x060C){ commaCount++; lastComma = i; }
+   }
+   if(commaCount > 0)
+   {
+      bool stripCommas = (hasDot || commaCount > 1);
+      if(!stripCommas && commaCount == 1)
+      {
+         int digitsAfter = StringLen(r) - lastComma - 1;
+         string before = StringSubstr(r, 0, lastComma);
+         if(StringFind(before, "-") == 0 || StringFind(before, "+") == 0)
+            before = StringSubstr(before, 1);
+         if(digitsAfter == 3 && StringLen(before) >= 1 && before != "0")
+            stripCommas = true;
+      }
+      string cleaned = "";
+      for(int i = 0; i < StringLen(r); i++)
+      {
+         ushort c = StringGetCharacter(r, i);
+         if(c == ',' || c == 0x060C)
+         {
+            if(!stripCommas) cleaned += ".";
+            continue;
+         }
+         cleaned += ShortToString(c);
+      }
+      r = cleaned;
    }
    return r;
 }
 
-//--- بالانس ابتدای روز از روی تاریخچه (برای وقتی که اکسپرت وسط روز یا روی حساب فعال وصل می‌شود)
-double BalAtDayStart(datetime ds)
+bool ParseStrictDouble(string raw, double &out)
+{
+   out = 0.0;
+   string s = NormNum(raw);
+   int n = StringLen(s);
+   if(n == 0) return false;
+   int i = 0;
+   if(StringGetCharacter(s, 0) == '-' || StringGetCharacter(s, 0) == '+') i = 1;
+   if(i >= n) return false;
+   bool hasDigit = false, hasDot = false;
+   for(; i < n; i++)
+   {
+      ushort c = StringGetCharacter(s, i);
+      if(c >= '0' && c <= '9') hasDigit = true;
+      else if(c == '.' && !hasDot) hasDot = true;
+      else return false; // reject trailing garbage, scientific noise, multiple dots
+   }
+   if(!hasDigit) return false;
+   double v = StringToDouble(s);
+   if(!MathIsValidNumber(v)) return false;
+   out = v;
+   return true;
+}
+
+bool IsCashflowDealType(long dt)
+{
+   return (dt == DEAL_TYPE_BALANCE || dt == DEAL_TYPE_BONUS ||
+           dt == DEAL_TYPE_CHARGE || dt == DEAL_TYPE_CORRECTION ||
+           dt == DEAL_TYPE_COMMISSION_DAILY || dt == DEAL_TYPE_COMMISSION_MONTHLY ||
+           dt == DEAL_TYPE_COMMISSION_AGENT_DAILY || dt == DEAL_TYPE_COMMISSION_AGENT_MONTHLY ||
+           dt == DEAL_TYPE_INTEREST || dt == DEAL_TYPE_COMMISSION);
+}
+
+//--- بالانس ابتدای روز از روی تاریخچه؛ جداکردن کردیت و گزارش شفاف واریز/برداشت (ATL-04, ATL-43)
+bool BalAtDayStart(datetime ds, double &outBal, double &outCashflow)
 {
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
-   if(!HistorySelect(ds, TimeCurrent() + 86400)) return bal;
-   double sum = 0;
+   outBal = bal;
+   outCashflow = 0.0;
+   datetime now = TimeTradeServer();
+   if(now <= 0) now = TimeCurrent();
+   if(!HistorySelect(ds, now + 86400)) return false;
+
+   double tradeSum = 0.0;
+   double cfSum = 0.0;
    int n = HistoryDealsTotal();
    for(int i = 0; i < n; i++)
    {
       ulong t = HistoryDealGetTicket(i);
       if(t == 0) continue;
-      sum += HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION)
-           + HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
+      datetime dtTime = (datetime)HistoryDealGetInteger(t, DEAL_TIME);
+      if(dtTime < ds) continue;
+      long dt = HistoryDealGetInteger(t, DEAL_TYPE);
+      if(dt == DEAL_TYPE_CREDIT) continue; // Credit does NOT affect ACCOUNT_BALANCE
+      double delta = HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION)
+                   + HistoryDealGetDouble(t, DEAL_SWAP) + HistoryDealGetDouble(t, DEAL_FEE);
+      if(dt == DEAL_TYPE_BUY || dt == DEAL_TYPE_SELL)
+         tradeSum += delta;
+      else if(IsCashflowDealType(dt))
+         cfSum += delta;
    }
-   return bal - sum;
+   outCashflow = cfSum;
+   // Exclude post-reset deposits/withdrawals from today's loss basis (balance before today's trading P/L,
+   // adjusted cleanly by today's cashflow only via g_cashflowWarn).
+   outBal = bal - tradeSum - cfSum;
+   return true;
 }
 
 datetime DayStart(datetime now)
 {
+   int rh = (int)MathMax(0, MathMin(23, MathRound(s_reset)));
    MqlDateTime s; TimeToStruct(now, s);
-   s.hour = (int)s_reset; s.min = 0; s.sec = 0;
+   s.hour = rh; s.min = 0; s.sec = 0;
    datetime ds = StructToTime(s);
    if(ds > now) ds -= 86400;
    return ds;
 }
 
-int CountTradingDays()
+// شمارش روزهای معاملاتی فقط از روی دیل‌های ورود (DEAL_ENTRY_IN / DEAL_ENTRY_INOUT) — Q4 & ATL-20
+bool CountTradingDays(datetime fromTime, int &outDays)
 {
-   if(!HistorySelect(g_start, TimeCurrent() + 86400)) return 0;
-   datetime days[]; int n = 0;
-   for(int i = 0; i < HistoryDealsTotal(); i++)
+   datetime now = TimeTradeServer();
+   if(now <= 0) now = TimeCurrent();
+   if(!HistorySelect(fromTime, now + 86400)) return false;
+
+   datetime days[];
+   int cap = 64;
+   ArrayResize(days, 0, cap);
+   int n = 0;
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
    {
       ulong t = HistoryDealGetTicket(i);
       if(t == 0) continue;
       long type = HistoryDealGetInteger(t, DEAL_TYPE);
       if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+      long entry = HistoryDealGetInteger(t, DEAL_ENTRY);
+      // Only entry legs count as trading days (closing a pre-challenge trade does NOT).
+      if(entry != DEAL_ENTRY_IN && entry != DEAL_ENTRY_INOUT) continue;
       datetime d = (datetime)HistoryDealGetInteger(t, DEAL_TIME);
+      if(d < fromTime) continue;
       d = DayStart(d);
       bool found = false;
       for(int k = 0; k < n; k++) if(days[k] == d){ found = true; break; }
-      if(!found){ ArrayResize(days, n + 1); days[n++] = d; }
+      if(!found)
+      {
+         ArrayResize(days, n + 1, cap);
+         days[n++] = d;
+      }
    }
    for(int i = 0; i < PositionsTotal(); i++)
    {
       ulong t = PositionGetTicket(i);
       if(t == 0) continue;
       datetime d = (datetime)PositionGetInteger(POSITION_TIME);
-      if(d < g_start) continue;
+      if(d < fromTime) continue;
       d = DayStart(d);
       bool found = false;
       for(int k = 0; k < n; k++) if(days[k] == d){ found = true; break; }
-      if(!found){ ArrayResize(days, n + 1); days[n++] = d; }
-   }
-   return n;
-}
-
-void CloseEverything()
-{
-   for(int i = PositionsTotal() - 1; i >= 0; i--)
-   {
-      ulong t = PositionGetTicket(i);
-      if(t > 0 && PositionSelectByTicket(t))
+      if(!found)
       {
-         SetFillingFor(PositionGetString(POSITION_SYMBOL));
-         trade.PositionClose(t);
+         ArrayResize(days, n + 1, cap);
+         days[n++] = d;
       }
    }
-   for(int i = OrdersTotal() - 1; i >= 0; i--)
-   {
-      ulong t = OrderGetTicket(i);
-      if(t > 0) trade.OrderDelete(t);
-   }
+   outDays = n;
+   return true;
+}
+
+// Golden principle: ATLAS is monitor & warning only — never auto-closes positions or deletes orders.
+void CloseEverything()
+{
+   Print("ATLAS: monitor-only mode (auto-close disabled by design).");
 }
 
 //+------------------------------------------------------------------+
 //| ریسک شناور: زیان در صورت خوردن حد ضرر (از قیمت ورود تا SL)       |
 //+------------------------------------------------------------------+
-// پوزیشن باید قبلاً انتخاب شده باشد. خروجی: ریسک (مثبت) یا 0 اگر SL ندارد
-double PosRisk(double &pnlAtSL)
+// پوزیشن باید قبلاً انتخاب شده باشد. خروجی: ریسک (مثبت)؛ ok=false در خطای OrderCalcProfit (جدا از No-SL!)
+double PosRisk(double &pnlAtSL, bool &ok)
 {
    pnlAtSL = 0;
+   ok = true;
    double sl = PositionGetDouble(POSITION_SL);
    if(sl <= 0) return 0;
+   double vol = PositionGetDouble(POSITION_VOLUME);
    ENUM_ORDER_TYPE ot = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    double p = 0;
-   if(!OrderCalcProfit(ot, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME),
-                       PositionGetDouble(POSITION_PRICE_OPEN), sl, p)) return 0;
+   if(!OrderCalcProfit(ot, PositionGetString(POSITION_SYMBOL), vol,
+                       PositionGetDouble(POSITION_PRICE_OPEN), sl, p))
+   {
+      ok = false;
+      return 0;
+   }
+   p += PositionGetDouble(POSITION_SWAP);
+   if(InpCommPerLot > 0) p -= MathAbs(InpCommPerLot) * vol;
    pnlAtSL = p;
    return (p < 0) ? -p : 0;
 }
 
 void CalcRisk()
 {
-   c_totalRisk = 0; c_slPnl = 0; c_noSL = 0;
+   c_totalRisk = 0; c_slPnl = 0; c_noSL = 0; c_riskErr = 0;
    for(int i = 0; i < PositionsTotal(); i++)
    {
       ulong t = PositionGetTicket(i);
@@ -549,19 +875,28 @@ void CalcRisk()
          c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
          continue;
       }
-      double pnl; double r = PosRisk(pnl);
+      double pnl = 0;
+      bool ok = false;
+      double r = PosRisk(pnl, ok);
+      if(!ok)
+      {
+         // Separate from No-SL per Q8: warn only, never close, never pretend risk is 0 silently.
+         c_riskErr++;
+         c_slPnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+         continue;
+      }
       c_totalRisk += r;
       c_slPnl += pnl;
    }
 }
 
-// Pending orders are included in pre-trade risk checks so several pending
-// entries cannot collectively exceed the configured limits.
-void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
+// Pending orders are included in risk display/warning calculations.
+void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL, int &calcErr)
 {
    totalRisk = 0;
    pnlAtSL = 0;
    noSL = 0;
+   calcErr = 0;
 
    for(int i = 0; i < OrdersTotal(); i++)
    {
@@ -581,11 +916,21 @@ void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
       if(type == ORDER_TYPE_BUY_STOP_LIMIT || type == ORDER_TYPE_SELL_STOP_LIMIT)
       {
          double stopLimitPrice = OrderGetDouble(ORDER_PRICE_STOPLIMIT);
-         if(stopLimitPrice > 0) entry = stopLimitPrice;
+         if(stopLimitPrice <= 0)
+         {
+            calcErr++;
+            continue;
+         }
+         entry = stopLimitPrice;
       }
-      if(sl <= 0 || volume <= 0 || entry <= 0)
+      if(sl <= 0)
       {
          noSL++;
+         continue;
+      }
+      if(volume <= 0 || entry <= 0)
+      {
+         calcErr++;
          continue;
       }
 
@@ -593,18 +938,20 @@ void CalcPendingRisk(double &totalRisk, double &pnlAtSL, int &noSL)
       ENUM_ORDER_TYPE calcType = buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
       if(!OrderCalcProfit(calcType, OrderGetString(ORDER_SYMBOL), volume, entry, sl, pnl))
       {
-         noSL++;
+         calcErr++;
          continue;
       }
-
-      pnlAtSL += pnl;
+      if(InpCommPerLot > 0) pnl -= MathAbs(InpCommPerLot) * volume;
+      // Only include loss side conservatively in pending worst-case equity.
+      pnlAtSL += MathMin(0.0, pnl);
       if(pnl < 0) totalRisk += -pnl;
    }
 }
 
+// Golden principle: ATLAS never closes positions automatically; kept as no-op for clarity.
 void EnforceRisk()
 {
-   if(!s_auto) return;
+   return;
    //--- حداکثر ریسک هر معامله
    if(s_mtrade > 0)
    {
@@ -622,8 +969,8 @@ void EnforceRisk()
                Alert("ATLAS: معامله بدون حد ضرر بسته شد؛ ریسک آن قابل محاسبه نبود.");
             continue;
          }
-         double pnl; double r = PosRisk(pnl);
-         if(r > lim + 0.01)
+         double pnl = 0; bool ok = false; double r = PosRisk(pnl, ok);
+         if(ok && r > lim + RiskTolerance(lim))
          {
             SetFillingFor(PositionGetString(POSITION_SYMBOL));
             bool closed = trade.PositionClose(t);
@@ -639,14 +986,14 @@ void EnforceRisk()
       CalcRisk();
       double lim = s_account * s_mfloat / 100.0;
       int guard = 0;
-      while((c_totalRisk > lim + 0.01 || c_noSL > 0) && guard++ < 20)
+      while((c_totalRisk > lim + RiskTolerance(lim) || c_noSL > 0) && guard++ < 20)
       {
          ulong best = 0; datetime bt = 0;
          for(int i = 0; i < PositionsTotal(); i++)
          {
             ulong t = PositionGetTicket(i);
             if(t == 0 || !PositionSelectByTicket(t)) continue;
-            double pnl; double r = PosRisk(pnl);
+            double pnl = 0; bool ok = false; double r = PosRisk(pnl, ok);
             datetime tm = (datetime)PositionGetInteger(POSITION_TIME);
             if((PositionGetDouble(POSITION_SL) <= 0 || r > 0) && tm >= bt){ best = t; bt = tm; }
          }
@@ -730,7 +1077,7 @@ void EditBox(string id, string txt, int rx, int ry, int w, int h)
    ObjectSetInteger(0, n, OBJPROP_BORDER_COLOR, COL_BORDER);
 }
 
-color RatioColor(double r){ return r >= 0.9 ? cDown : (r >= s_warn / 100.0 ? cWarn : cUp); }
+color RatioColor(double r){ double red = MathMax(0.9, s_warn / 100.0); return r >= red ? cDown : (r >= s_warn / 100.0 ? cWarn : cUp); }
 
 color Tint(color c){ return Mix(COL_BG, c, g_light ? 0.16 : 0.22); }
 
@@ -908,7 +1255,8 @@ void DrawSettings()
       if(code < 100)
       {
          Lbl("sl" + IntegerToString(r), NLBL[code], PW - 22, y + 8, COL_MUTED, 9, ANCHOR_RIGHT_UPPER);
-         EditBox("e_" + NKEY[code], Fmt(NumGet(code)), 22, y + 3, 100, rowH - 8);
+         string fv = (code == 11) ? DoubleToString(NumGet(code), LotDigits()) : Fmt(NumGet(code));
+         EditBox("e_" + NKEY[code], fv, 22, y + 3, 100, rowH - 8);
       }
       else
       {
@@ -966,10 +1314,10 @@ void DrawStatus()
 {
    PW = PWM; g_bfs = 9;
    bool dEn = s_daily > 0, tEn = s_max > 0;
-   double riskLimit = (s_floatEnabled && s_mfloat > 0) ? s_account * s_mfloat / 100.0 : 0;
+   double riskLimit = IsFloatRiskActive() ? s_account * s_mfloat / 100.0 : 0;
    double pendingRisk = 0, pendingPnlAtSL = 0;
-   int pendingNoSL = 0;
-   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
+   int pendingNoSL = 0, pendingErr = 0;
+   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL, pendingErr);
    double managedRisk = c_totalRisk + pendingRisk;
    int managedNoSL = c_noSL + pendingNoSL;
    int H = g_min ? HDR_H : 356;
@@ -1010,17 +1358,19 @@ void DrawStatus()
 
    double rRatio=0;
    if(riskLimit>0) rRatio=managedRisk/riskLimit;
-   else if(s_floatEnabled && dEn && c_dailyLeft>0) rRatio=managedRisk/c_dailyLeft;
-   else if(s_floatEnabled && dEn) rRatio=1;
-   string rtxt=!s_floatEnabled?"غیرفعال":
+   bool flAct = IsFloatRiskActive();
+   if(riskLimit<=0 && flAct && dEn && c_dailyLeft>0) rRatio=managedRisk/c_dailyLeft;
+   else if(riskLimit<=0 && flAct && dEn) rRatio=1;
+   string rtxt=!flAct?"غیرفعال":
       (Money(managedRisk,2)+" "+c_cur+(riskLimit>0?" / "+Money(riskLimit,2)+" "+c_cur:
       " ("+DoubleToString(managedRisk/MathMax(s_account,1.0)*100.0,2)+"%)"));
-   if(s_floatEnabled && managedNoSL>0) rtxt+=" | بدون SL: "+IntegerToString(managedNoSL);
+   if(flAct && managedNoSL>0) rtxt+=" | NoSL:"+IntegerToString(managedNoSL);
+   if(c_riskErr+pendingErr>0) rtxt+=" | Err:"+IntegerToString(c_riskErr+pendingErr);
    CompactStatusCard("cr",xR,200,cw,62,"ریسک باز + معلق",rtxt,
-      s_floatEnabled?"فعال":"خاموش",rRatio,
-      s_floatEnabled?(managedNoSL>0?cWarn:RatioColor(rRatio)):COL_MUTED,s_floatEnabled);
-   Btn("float_toggle",s_floatEnabled?"روشن":"خاموش",xR+cw-67,237,56,18,
-       s_floatEnabled?cOn:cOff,"فعال/غیرفعال کردن قانون ریسک شناور",COL_TXT);
+      flAct?"فعال":"خاموش",rRatio,
+      flAct?(managedNoSL>0||c_riskErr+pendingErr>0?cWarn:RatioColor(rRatio)):COL_MUTED,flAct);
+   Btn("float_toggle",flAct?"روشن":"خاموش",xR+cw-67,237,56,18,
+       flAct?cOn:cOff,"فعال/غیرفعال کردن هشدار ریسک شناور",COL_TXT);
 
    // آمار کلیدی در دو ردیف کوتاه
    int tw=(PW-24-12)/4;
@@ -1050,13 +1400,17 @@ int LotDigits()
 
 double NormLots(double lots)
 {
+   if(!MathIsValidNumber(lots) || lots <= 0) return 0;
    double st = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double mn = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double mx = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   if(st <= 0) st = 0.01;
-   lots = MathFloor(lots / st + 1e-9) * st;
+   double vl = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_LIMIT);
+   if(st <= 0 || mn <= 0 || mx < mn) return 0;
+   if(vl > 0 && vl < mx) mx = vl;
    if(lots < mn - 1e-12) return 0;
-   if(lots > mx) lots = mx;
+   lots = MathMin(lots, mx);
+   lots = mn + MathFloor((lots - mn) / st + 1e-9) * st;
+   if(lots < mn - 1e-12) return 0;
    return NormalizeDouble(lots, LotDigits());
 }
 
@@ -1095,16 +1449,20 @@ void SetFillingFor(string sym)
 string RuleCheck(double risk)
 {
    if(g_blocked != 0 && !(g_blocked == 3 && !s_stop)) return "معامله مسدود است";
-   if(s_mtrade > 0 && risk > s_account * s_mtrade / 100.0 + 0.01) return "ریسک بیشتر از حد هر معامله";
+   double trLim = s_account * s_mtrade / 100.0;
+   if(s_mtrade > 0 && risk > trLim + RiskTolerance(trLim)) return "ریسک بیشتر از حد هر معامله";
 
    double pendingRisk = 0, pendingPnlAtSL = 0;
-   int pendingNoSL = 0;
-   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL);
+   int pendingNoSL = 0, pendingErr = 0;
+   CalcPendingRisk(pendingRisk, pendingPnlAtSL, pendingNoSL, pendingErr);
 
-   if(((s_floatEnabled && s_mfloat > 0) || s_mtrade > 0) && (c_noSL + pendingNoSL) > 0)
-      return "برای تمام معاملات و سفارش‌های معلق حد ضرر تعیین کن؛ ریسک بدون SL قابل محاسبه نیست";
-   if(s_floatEnabled && s_mfloat > 0 &&
-      c_totalRisk + pendingRisk + risk > s_account * s_mfloat / 100.0 + 0.01)
+   if((c_riskErr + pendingErr) > 0)
+      return "خطای محاسبه ریسک در برخی معاملات/پندینگ‌ها";
+   if((IsFloatRiskActive() || s_mtrade > 0) && (c_noSL + pendingNoSL) > 0)
+      return "معامله/پندینگ بدون SL باز است؛ ریسک دقیق قابل محاسبه نیست";
+   double floatLim = s_account * s_mfloat / 100.0;
+   if(IsFloatRiskActive() &&
+      c_totalRisk + pendingRisk + risk > floatLim + RiskTolerance(floatLim))
       return "مجموع ریسک معاملات و سفارش‌های معلق از حد مجاز می‌گذرد";
    if(s_daily > 0)
    {
@@ -1538,8 +1896,8 @@ void PlaceOrder()
    bool ok = false;
    if(!g_pl_pend)
    {
-      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0, sl, tp, "PFG");
-      else             ok = trade.Sell(lots, _Symbol, 0, sl, tp, "PFG");
+      if(g_pl_dir > 0) ok = trade.Buy(lots, _Symbol, 0, sl, tp, "ATLAS");
+      else             ok = trade.Sell(lots, _Symbol, 0, sl, tp, "ATLAS");
    }
    else
    {
@@ -1554,14 +1912,14 @@ void PlaceOrder()
       if(g_pl_dir > 0)
       {
          if(MathAbs(e - ask) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
-         ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG")
-                        : trade.BuyStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG");
+         ok = (e < ask) ? trade.BuyLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "ATLAS")
+                        : trade.BuyStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "ATLAS");
       }
       else
       {
          if(MathAbs(e - bid) < minD){ Msg("قیمت ورود خیلی نزدیک قیمت بازار است"); return; }
-         ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG")
-                        : trade.SellStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "PFG");
+         ok = (e > bid) ? trade.SellLimit(lots, e, _Symbol, sl, tp, pendingTime, 0, "ATLAS")
+                        : trade.SellStop(lots, e, _Symbol, sl, tp, pendingTime, 0, "ATLAS");
       }
    }
    uint rc = trade.ResultRetcode();
@@ -1588,8 +1946,27 @@ bool SelPos()
    g_sel = 0;
    return false;
 }
-string TrKey(ulong t){ return "tr_" + IntegerToString((long)t); }
-bool TrOn(ulong t){ return GlobalVariableCheck(PS + TrKey(t)); }
+string TrKey(ulong t){ return "tr_" + ToBase36(t); }
+bool TrOn(ulong t){ return (PS != "" && GlobalVariableCheck(PS + TrKey(t))); }
+void PruneTrailingKeys()
+{
+   if(PS == "") return;
+   string pref = PS + "tr_";
+   int prefLen = StringLen(pref);
+   for(int i = GlobalVariablesTotal() - 1; i >= 0; i--)
+   {
+      string nm = GlobalVariableName(i);
+      if(StringFind(nm, pref) != 0) continue;
+      string suf = StringSubstr(nm, prefLen);
+      bool alive = false;
+      for(int p = 0; p < PositionsTotal(); p++)
+      {
+         ulong t = PositionGetTicket(p);
+         if(t != 0 && ToBase36(t) == suf){ alive = true; break; }
+      }
+      if(!alive) GlobalVariableDel(nm);
+   }
+}
 
 bool ClosePct(ulong ticket, double pct)
 {
@@ -1619,8 +1996,8 @@ bool ClosePct(ulong ticket, double pct)
    else
    {
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
-      sent = buy ? trade.Sell(cv, sym, 0, 0, 0, "PFG partial close")
-                 : trade.Buy(cv, sym, 0, 0, 0, "PFG partial close");
+      sent = buy ? trade.Sell(cv, sym, 0, 0, 0, "ATLAS partial close")
+                 : trade.Buy(cv, sym, 0, 0, 0, "ATLAS partial close");
    }
    uint rc = trade.ResultRetcode();
    if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL)) return true;
@@ -1724,7 +2101,8 @@ void StepValue(int dir)
 {
    if(s_rmode)
    {
-      s_riskpct = MathMax(0.1, MathMin(100.0, MathRound(s_riskpct * 10.0 + dir) / 10.0));
+      double step = (s_riskpct < 0.1 || (dir < 0 && s_riskpct <= 0.1 + 1e-9)) ? 0.01 : 0.1;
+      s_riskpct = MathMax(0.01, MathMin(100.0, MathRound((s_riskpct + dir * step) * 100.0) / 100.0));
    }
    else
    {
@@ -1881,49 +2259,123 @@ void Redraw()
 
 void Update(bool refreshStats = true, bool drawPanel = true)
 {
-   datetime now = TimeCurrent();
-   c_bal = AccountInfoDouble(ACCOUNT_BALANCE);
-   c_eq  = AccountInfoDouble(ACCOUNT_EQUITY);
-   c_cur = AccountInfoString(ACCOUNT_CURRENCY);
+   if(!g_accountReady) return;
+   datetime now = TimeTradeServer();
+   if(now <= 0) now = TimeCurrent();
 
-   //--- ریست روزانه
+   // Refresh persisted GVs daily so nothing expires under MT5's 28-day TTL.
+   datetime localNow = TimeLocal();
+   if(g_lastPersistTouch == 0) g_lastPersistTouch = localNow;
+   else if(localNow - g_lastPersistTouch >= 86400)
+   {
+      TouchPersistentGVs();
+      g_lastPersistTouch = localNow;
+   }
+
+   c_bal    = AccountInfoDouble(ACCOUNT_BALANCE);
+   c_eq     = AccountInfoDouble(ACCOUNT_EQUITY);
+   c_credit = AccountInfoDouble(ACCOUNT_CREDIT);
+   c_cur    = AccountInfoString(ACCOUNT_CURRENCY);
+   double eqNoCredit = c_eq - c_credit;
+
+   //--- ریست روزانه (با حفظ g_recovering تا رسیدن زمان واقعی روز جدید — ATL-07, ATL-08, ATL-42)
    datetime ds = DayStart(now);
-   if(ds != g_dayKey)
+   if(g_dayKey == 0 || ds > g_dayKey)
    {
       bool running = (g_dayKey != 0 && ds > g_dayKey);
-      double base;
+      double base = c_bal;
+      double cfToday = 0.0;
+      bool est = false;
+
       if(running && g_recovering)
       {
-         // EA was offline across reset: reconstruct balance baseline from deal history.
-         base = BalAtDayStart(ds);
-         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds)
-            base = MathMax(base, SGVGet("dayEq", base));
+         double recon = c_bal;
+         if(BalAtDayStart(ds, recon, cfToday))
+         {
+            base = recon;
+            if(s_higher)
+            {
+               if((datetime)SGVGet("dayEqKey", 0) == ds)
+                  base = MathMax(base, SGVGet("dayEq", base));
+               else
+                  est = true; // Equity at offline reset is not in MT5 deal history
+            }
+         }
+         else
+         {
+            base = (s_higher ? MathMax(c_bal, eqNoCredit) : c_bal);
+            est = true;
+         }
+         SGVSet("dayEq", base);
+         SGVSet("dayEqKey", (double)ds);
       }
       else if(running || g_fresh)
       {
-         base = s_higher ? MathMax(c_bal, c_eq) : c_bal;
-         SGVSet("dayEq", MathMax(c_bal, c_eq)); SGVSet("dayEqKey", (double)ds);
+         base = s_higher ? MathMax(c_bal, eqNoCredit) : c_bal;
+         SGVSet("dayEq", MathMax(c_bal, eqNoCredit));
+         SGVSet("dayEqKey", (double)ds);
       }
       else
       {
-         base = BalAtDayStart(ds);
-         if(s_higher && (datetime)SGVGet("dayEqKey", 0) == ds) base = MathMax(base, SGVGet("dayEq", base));
+         double recon = c_bal;
+         if(BalAtDayStart(ds, recon, cfToday))
+         {
+            base = recon;
+            if(s_higher)
+            {
+               if((datetime)SGVGet("dayEqKey", 0) == ds)
+                  base = MathMax(base, SGVGet("dayEq", base));
+               else
+                  est = true;
+            }
+         }
+         else
+         {
+            base = s_higher ? MathMax(c_bal, eqNoCredit) : c_bal;
+            est = true;
+         }
+         SGVSet("dayEq", base);
+         SGVSet("dayEqKey", (double)ds);
       }
+
+      if(MathAbs(cfToday) > 1e-6)
+      {
+         g_cashflowWarn = true;
+         g_lastCashflowToday = cfToday;
+      }
+      else if(running)
+      {
+         g_cashflowWarn = false;
+         g_lastCashflowToday = 0.0;
+      }
+
       g_fresh = false;
+      g_recovering = false;
       g_dayKey = ds;
       g_dayRef = base;
+      g_dayRefEst = est;
       g_warnDaily = false;
+      g_warnRisk = false;
       if(running && g_blocked == 1 && s_unblock) g_blocked = 0;
       SaveState();
    }
-   g_recovering = false;
-   if(c_eq > g_peak){ g_peak = c_eq; SGVSet("peak", g_peak); }
+   else if(g_recovering && TerminalInfoInteger(TERMINAL_CONNECTED))
+   {
+      g_recovering = false;
+   }
 
-   bool dEn = s_daily > 0, tEn = s_max > 0;
+   if(eqNoCredit > g_peak)
+   {
+      g_peak = eqNoCredit;
+      SGVSet("peak", g_peak);
+   }
 
-   //--- زیان روزانه
+   bool dEn = (s_daily > 0 && s_account > 0);
+   bool tEn = (s_max > 0 && s_account > 0);
+
+   //--- زیان روزانه (بدون کردیت تا واریز/اعتبار بروکر محاسبه را مسموم نکند)
    c_dailyLimit = s_account * s_daily / 100.0;
-   c_dailyLoss  = MathMax(0.0, g_dayRef - c_eq);
+   c_dailyLoss  = MathMax(0.0, g_dayRef - eqNoCredit);
    c_dailyLeft  = dEn ? c_dailyLimit - c_dailyLoss : 1e12;
 
    //--- افت کل
@@ -1934,65 +2386,89 @@ void Update(bool refreshStats = true, bool drawPanel = true)
       c_floor = g_peak - s_account * s_max / 100.0;
       if(c_floor > s_account) c_floor = s_account;
    }
-   double totalLeft = tEn ? c_eq - c_floor : 1e12;
-   c_ddUsed  = MathMax(0.0, top - c_eq);
+   double totalLeft = tEn ? eqNoCredit - c_floor : 1e12;
+   c_ddUsed  = MathMax(0.0, top - eqNoCredit);
    c_ddLimit = top - c_floor;
    c_ddRatio = (tEn && c_ddLimit > 0) ? c_ddUsed / c_ddLimit : 0;
 
    //--- تارگت
    c_target = s_account * s_target / 100.0;
-   // Target progress must include floating P/L, matching the live Equity figures above.
-   c_profit = c_eq - s_account;
+   c_profit = eqNoCredit - s_account;
    c_pRatio = c_target > 0 ? c_profit / c_target : 0;
 
-   if(refreshStats) c_tdays = CountTradingDays();
-   c_elapsed = (int)((now - g_start) / 86400);
-
-   //--- نقض و موفقیت
-   if(g_blocked == 0 || g_blocked == 3)
+   // Cached trading-day counter (ATL-20, ATL-38, ATL-43)
+   if(refreshStats || g_lastDayStatsTime == 0 || localNow - g_lastDayStatsTime >= 30)
    {
-      if(tEn && totalLeft <= 0 && g_blocked != 2)
+      int td = c_tdays;
+      if(CountTradingDays(g_start, td))
       {
-         g_blocked = 2; SaveState();
-         if(s_auto) CloseEverything();
-         if(s_alerts) Alert("ATLAS: حد افت کل نقض شد! چالش شکست خورد.");
+         c_tdays = td;
+         g_historyError = false;
       }
-      else if(dEn && c_dailyLeft <= 0 && g_blocked == 0)
-      {
-         g_blocked = 1; SaveState();
-         if(s_auto) CloseEverything();
-         if(s_alerts) Alert("ATLAS: حد زیان روزانه نقض شد!");
-      }
+      else g_historyError = true;
+      g_lastDayStatsTime = localNow;
    }
-   if(g_blocked == 0 && c_target > 0 && c_profit >= c_target && c_tdays >= (int)s_mindays && PositionsTotal() == 0)
+   c_elapsed = (int)MathMax(0, (long)((now - g_start) / 86400));
+
+   //--- وضعیت قوانین (اصل کلی: فقط هشدار و نمایش، هیچ بستن یا قفل‌کردن دسترسی!)
+   // Max DD always dominates Daily DD / Pass / Expiry (ATL-03).
+   if(tEn && totalLeft <= 0 && g_blocked != 2)
    {
-      g_blocked = 3; SaveState();
+      g_blocked = 2; SaveState();
+      if(s_alerts) Alert("ATLAS (هشدار): حد افت کل نقض شد! هیچ معامله‌ای بسته نشد.");
+   }
+   else if(dEn && c_dailyLeft <= 0 && g_blocked == 0)
+   {
+      g_blocked = 1; SaveState();
+      if(s_alerts) Alert("ATLAS (هشدار): حد زیان روزانه نقض شد! هیچ معامله‌ای بسته نشد.");
+   }
+   else if(g_blocked == 0 && c_target > 0 && c_profit >= c_target &&
+           c_tdays >= (int)s_mindays && PositionsTotal() == 0 && OrdersTotal() == 0)
+   {
+      g_blocked = 3;
+      g_passed = true;
+      SaveState();
       if(s_alerts) Alert("ATLAS: تبریک! تارگت سود و حداقل روز معاملاتی کامل شد.");
    }
-   if(g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
+   else if(g_blocked == 0 && s_maxdays > 0 && c_elapsed >= (int)s_maxdays)
    {
       g_blocked = 4; SaveState();
-      if(s_alerts) Alert("ATLAS: مهلت چالش تمام شد.");
+      if(s_alerts) Alert("ATLAS (هشدار): مهلت چالش تمام شد.");
+   }
+   else if(g_blocked == 4 && (s_maxdays <= 0 || c_elapsed < (int)s_maxdays))
+   {
+      // Allow recovering expiry warning if user extends s_maxdays or reduces e_back (ATL-19).
+      g_blocked = 0; SaveState();
    }
 
-   //--- مسدودی
-   if(s_auto && (g_blocked == 1 || g_blocked == 2 || g_blocked == 4 || (g_blocked == 3 && s_stop)))
-      if(PositionsTotal() > 0 || OrdersTotal() > 0) CloseEverything();
-
-   //--- ریسک شناور
-   if(g_blocked == 0) EnforceRisk();
+   //--- محاسبه ریسک (بدون بستن خودکار — اصل کلی کاربر)
    CalcRisk();
 
-   //--- هشدارها
+   //--- هشدارها با hysteresis و ذخیره پایدار (ATL-06, ATL-23)
+   double warnFrac = s_warn / 100.0;
+   double resetFrac = MathMax(0.0, (s_warn - 10.0) / 100.0);
+   double dRatioNow = (dEn && c_dailyLimit > 0) ? c_dailyLoss / c_dailyLimit : 0.0;
+   if(dRatioNow < resetFrac) g_warnDaily = false;
+   if(c_ddRatio < resetFrac) g_warnTotal = false;
+
+   double pendRisk = 0, pendPnl = 0;
+   int pendNoSL = 0, pendErr = 0;
+   CalcPendingRisk(pendRisk, pendPnl, pendNoSL, pendErr);
+   if(PositionsTotal() == 0 && OrdersTotal() == 0) g_warnRisk = false;
+   else if(dEn && (c_totalRisk + pendRisk) < c_dailyLeft) g_warnRisk = false;
+
    if(s_alerts && g_blocked == 0)
    {
-      if(!g_warnDaily && dEn && c_dailyLoss / c_dailyLimit >= s_warn / 100.0)
-      { g_warnDaily = true; Alert("ATLAS: به ", DoubleToString(s_warn, 0), "% حد زیان روزانه رسیدی!"); }
-      if(!g_warnTotal && tEn && c_ddRatio >= s_warn / 100.0)
-      { g_warnTotal = true; Alert("ATLAS: به ", DoubleToString(s_warn, 0), "% حد افت کل رسیدی!"); }
-      if(s_floatEnabled && !g_warnRisk && dEn && PositionsTotal() > 0 && c_dailyLeft > 0 && c_totalRisk >= c_dailyLeft)
-      { g_warnRisk = true; Alert("ATLAS: ریسک شناور از زیان روزانه باقی‌مانده بیشتر است!"); }
-      if(PositionsTotal() == 0) g_warnRisk = false;
+      if(!g_warnDaily && dEn && c_dailyLimit > 0 && dRatioNow >= warnFrac)
+      { g_warnDaily = true; SaveState(); Alert("ATLAS: به ", DoubleToString(s_warn, 0), "% حد زیان روزانه رسیدی!"); }
+      if(!g_warnTotal && tEn && c_ddRatio >= warnFrac)
+      { g_warnTotal = true; SaveState(); Alert("ATLAS: به ", DoubleToString(s_warn, 0), "% حد افت کل رسیدی!"); }
+      if(IsFloatRiskActive() && !g_warnRisk && dEn && (PositionsTotal() > 0 || OrdersTotal() > 0) &&
+         c_dailyLeft > 0 && (c_totalRisk + pendRisk) >= c_dailyLeft)
+      { g_warnRisk = true; SaveState(); Alert("ATLAS: ریسک باز+معلق از زیان روزانه باقی‌مانده بیشتر است!"); }
+      if(!g_warnCalcErr && (c_riskErr + pendErr) > 0)
+      { g_warnCalcErr = true; Alert("ATLAS: خطای محاسبه ریسک در برخی معاملات/پندینگ‌ها (OrderCalcProfit)."); }
+      else if((c_riskErr + pendErr) == 0) g_warnCalcErr = false;
    }
 
    //--- مدیریت سرمایه: تریلینگ، پلن روی چارت
@@ -2014,31 +2490,62 @@ void Update(bool refreshStats = true, bool drawPanel = true)
 }
 
 //+------------------------------------------------------------------+
-int OnInit()
+bool InitAccountState()
 {
-   P  = "PG_"  + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
-   PS = "PGS_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_" + AccountScope() + "_";
-   PL = "PGP_" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "_";
-   g_atr = iATR(_Symbol, _Period, 14);
+   long login = AccountInfoInteger(ACCOUNT_LOGIN);
+   string server = AccountInfoString(ACCOUNT_SERVER);
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(login <= 0 || server == "" || bal <= 0) return false;
+
+   string scope = AccountScope();
+   string loginB36 = ToBase36((ulong)login);
+   string chartB36 = ToBase36((ulong)ChartID());
+   // Compact keys strictly <= 63 chars; PC isolates chart-local layout/theme/original colors.
+   P  = "AT_"  + loginB36 + "_" + scope + "_";
+   PS = "ATS_" + loginB36 + "_" + scope + "_";
+   PC = "ATC_" + loginB36 + "_" + chartB36 + "_";
+   PL = "ATP_" + loginB36 + "_" + chartB36 + "_";
+
    LoadSettings();
-   if(!GlobalVariableCheck(PS + "start"))
+
+   // Check both new compact PS and legacy PGS_ state so upgrading preserves existing challenge state.
+   string legacyPS = "PGS_" + (string)login + "_" + LegacyAccountScope() + "_";
+   if(!GlobalVariableCheck(PS + "start") && GlobalVariableCheck(legacyPS + "start"))
    {
-      // اولین اتصال: ResetChallenge بالانس واقعی همین لحظه را ثبت می‌کند.
-      // سرمایه شروع نباید با بالانس ابتدای روز جایگزین شود.
-      ResetChallenge();
+      SGVSet("start",        SafeGVGet(legacyPS + "start", (double)TimeCurrent()));
+      SGVSet("startBal",     SafeGVGet(legacyPS + "startBalance", bal));
+      SGVSet("dayKey",       SafeGVGet(legacyPS + "dayKey", 0));
+      SGVSet("dayRef",       SafeGVGet(legacyPS + "dayRef", bal));
+      SGVSet("peak",         SafeGVGet(legacyPS + "peak", MathMax(bal, AccountInfoDouble(ACCOUNT_EQUITY))));
+      SGVSet("blocked",      SafeGVGet(legacyPS + "blocked", 0));
+      SGVSet("dayEq",        SafeGVGet(legacyPS + "dayEq", bal));
+      SGVSet("dayEqKey",     SafeGVGet(legacyPS + "dayEqKey", 0));
    }
-   else LoadState();
-   // Keep persisted day key so daily-unblock logic survives terminal restarts.
+
+   if(!GlobalVariableCheck(PS + "start"))
+      ResetChallenge();
+   else
+      LoadState();
+
+   PruneTrailingKeys();
    g_recovering = true;
    LoadLayout();
-   g_theme = (int)GVGet("theme", 0);
+   g_theme = (int)CGVGet("theme", 0);
    if(g_theme < 0 || g_theme > 5) g_theme = 0;
    SetPanelPalette();
    if(g_theme > 0) ApplyChart();
+   g_accountReady = true;
+   return true;
+}
+
+int OnInit()
+{
+   g_atr = iATR(_Symbol, _Period, 14);
    g_page = 0;
+   g_accountReady = false;
    ChartSetInteger(0, CHART_EVENT_MOUSE_MOVE, true);
    EventSetTimer(1);
-   Update();
+   if(InitAccountState()) Update();
    return INIT_SUCCEEDED;
 }
 void OnDeinit(const int reason)
@@ -2064,9 +2571,24 @@ void SendTradeHistoryToBack()
    }
 }
 
-void OnTick()  { Update(false, false); }
-void OnTimer() { Update(true, true); SendTradeHistoryToBack(); }
-void OnTrade() { Update(true, true); SendTradeHistoryToBack(); }
+void OnTick()  { if(!g_accountReady) return; Update(false, false); }
+void OnTimer()
+{
+   if(!g_accountReady)
+   {
+      if(InitAccountState()) Update(true, true);
+      return;
+   }
+   Update(false, true);
+   SendTradeHistoryToBack();
+}
+void OnTrade()
+{
+   if(!g_accountReady) return;
+   PruneTrailingKeys();
+   Update(true, true);
+   SendTradeHistoryToBack();
+}
 
 //--- جابه‌جایی همه اجزای پنل با هم
 void MovePanel(int dx, int dy)
@@ -2161,7 +2683,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
       else if(StringFind(k, "th") == 0)
       {
          int tix = (int)StringToInteger(StringSubstr(k, 2));
-         if(tix >= 0 && tix < 6){ g_theme = tix; GVSet("theme", tix); SetPanelPalette(); ApplyChart(); Redraw(); }
+         if(tix >= 0 && tix < 6){ g_theme = tix; CGVSet("theme", tix); SetPanelPalette(); ApplyChart(); Redraw(); }
       }
       else if(k == "btn_set"){ g_page = 1; Redraw(); }
       else if(k == "btn_back"){ g_page = 0; Redraw(); }
@@ -2190,7 +2712,15 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
       else if(k == "btn_def")
       {
          double fixedStartBalance = g_startBalance;
-         LoadDefaults(); s_account = fixedStartBalance; SaveSettings(); g_dayKey = 0; Redraw();
+         LoadDefaults();
+         s_account = fixedStartBalance;
+         SaveSettings();
+         g_dayKey = 0;
+         g_warnDaily = g_warnTotal = false;
+         ApplyChart();
+         if(g_pl_on){ PlanCalc(); PlanLayout(); }
+         Update(true, true);
+         Redraw();
       }
       else if(StringFind(k, "mt") == 0)
       {
@@ -2243,9 +2773,16 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
          for(int i = 0; i < 10; i++)
             if(BKEY[i] == key)
             {
+               if(key == "auto")
+               {
+                  s_auto = false;
+                  Msg("اطلس فقط هشدار می‌دهد و معامله‌ای نمی‌بندد");
+                  Redraw();
+                  break;
+               }
                BoolSet(i, !BoolGet(i));
                SaveSettings();
-               if(key == "higher") g_dayKey = 0;
+               if(key == "higher"){ g_dayKey = 0; g_dayRefEst = false; Update(true, true); }
                if(key == "grid" || key == "tv") ApplyChart();
                Redraw();
                break;
@@ -2256,39 +2793,44 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
    {
       if(StringFind(k, "e_") != 0) return;
       string key = StringSubstr(k, 2);
-      if(key == "account" || key == "back")
+      if(key == "account")
       {
-         string tx2 = NormNum(ObjectGetString(0, sp, OBJPROP_TEXT));
-         double v2 = StringToDouble(tx2);
-         if(key == "account")
+         Msg("سرمایه اولیه فقط با شروع چالش جدید تغییر می‌کند");
+         Update(); Redraw();
+         return;
+      }
+      if(key == "back")
+      {
+         double v2 = 0;
+         if(ParseStrictDouble(ObjectGetString(0, sp, OBJPROP_TEXT), v2) && v2 >= NMIN[15] && v2 <= NMAX[15])
          {
-            // سرمایه اولیه فقط از بالانس واقعی هنگام شروع/ریست چالش می‌آید؛
-            // ویرایش دستی این فیلد نباید مبنای محاسبات را تغییر دهد.
-            Update(); Redraw();
-            return;
-         }
-         if(StringLen(tx2) > 0 && v2 >= 0.0)
-         {
-            g_start = TimeCurrent() - (datetime)((long)MathRound(v2) * 86400);
+            long days = (long)MathRound(v2);
+            datetime nowT = TimeTradeServer();
+            if(nowT <= 0) nowT = TimeCurrent();
+            g_start = (nowT > days * 86400) ? (nowT - (datetime)(days * 86400)) : 0;
+            g_lastDayStatsTime = 0;
             SaveState();
          }
-         Update(); Redraw();
+         else Msg("مقدار نامعتبر برای روز سپری‌شده");
+         Update(true, true); Redraw();
          return;
       }
       if(key == "tv")   // کادر مقدار (ریسک % یا لات) در صفحه معامله
       {
-         string tx = NormNum(ObjectGetString(0, sp, OBJPROP_TEXT));
-         double tv = StringToDouble(tx);
-         if(StringLen(tx) > 0 && tv > 0)
+         double tv = 0;
+         if(ParseStrictDouble(ObjectGetString(0, sp, OBJPROP_TEXT), tv) && tv > 0)
          {
             if(s_rmode) s_riskpct = MathMax(0.01, MathMin(100.0, tv));
             else
             {
                double mn = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), mx = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+               if(mn <= 0) mn = 0.01;
+               if(mx < mn) mx = mn;
                s_lot = MathMax(mn, MathMin(mx, tv));
             }
             SaveSettings();
          }
+         else Msg("عدد نامعتبر");
          ObjectDelete(0, sp);
          if(g_pl_on){ PlanCalc(); PlanLayout(); ChartRedraw(); }
          Redraw();
@@ -2297,21 +2839,22 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
       for(int i = 0; i < 15; i++)
       {
          if(NKEY[i] != key) continue;
-         if(key == "account") { Redraw(); return; } // سرمایه اولیه فقط با شروع/ریست چالش تغییر می‌کند.
-         string txt = NormNum(ObjectGetString(0, sp, OBJPROP_TEXT));
-         double v = StringToDouble(txt);
-         bool ok = (StringLen(txt) > 0) && v >= NMIN[i] && v <= NMAX[i];
+         double v = 0;
+         bool ok = ParseStrictDouble(ObjectGetString(0, sp, OBJPROP_TEXT), v) &&
+                   v >= NMIN[i] && v <= NMAX[i];
          if(ok)
          {
             if(NINT[i]) v = MathRound(v);
             NumSet(i, v);
+            if(key == "mfloat") s_floatEnabled = (v > 0);
             SaveSettings();
-            if(key == "reset") g_dayKey = 0;
-            if(key == "warn") { g_warnDaily = g_warnTotal = false; }
+            if(key == "reset"){ g_dayKey = 0; g_dayRefEst = false; }
+            if(key == "warn"){ g_warnDaily = g_warnTotal = false; }
+            if(g_pl_on){ PlanCalc(); PlanLayout(); }
          }
-         else Print("ATLAS: مقدار نامعتبر برای ", key);
-         Update();
-         Redraw();   // نمایش مقدار نهایی (یا برگرداندن مقدار قبلی)
+         else Msg("مقدار نامعتبر برای " + NLBL[i]);
+         Update(true, true);
+         Redraw();
          break;
       }
    }
