@@ -3516,7 +3516,7 @@ void OnChartEvent(const int id, const long &lp, const double &dp, const string &
    {
       if(StringFind(k, "btn_") == 0 || StringFind(k, "t_") == 0 || StringFind(k, "tr_") == 0 ||
          StringFind(k, "ac_") == 0 || StringFind(k, "px_") == 0 || StringFind(k, "pr_") == 0 ||
-         StringFind(k, "mt") == 0 || StringFind(k, "pg_") == 0)
+         StringFind(k, "mt") == 0 || StringFind(k, "pg_") == 0 || StringFind(k, "opt_") == 0)
          ObjectSetInteger(0, sp, OBJPROP_STATE, false);
 
       if(k == "btn_close")
